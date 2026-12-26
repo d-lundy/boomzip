@@ -77,7 +77,7 @@ A change that breaks a limit needs a decision, not just a note. The package scri
 | Windows installer | 5.5 MB | 6 MB |
 | Windows portable ZIP | 5.6 MB | 6 MB |
 | Windows command | 2.6 MB | 3 MB |
-| Linux app | 18.2 MB | 18.5 MB |
+| Linux app | 16.3 MB | 17.5 MB |
 | Linux `.deb` | 6.4 MB | 9 MB |
 | Linux `.tar.gz` | 8.1 MB | 9 MB |
 | Command line only | 2.1 MB on macOS, 2.6 MB on Linux | 2.5 MB and 3 MB |

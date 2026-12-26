@@ -71,6 +71,11 @@ XDG_DATA_HOME=$(mktemp -d) dbus-run-session -- sh -ec '
 	cargo test --locked --features app-tests --lib --bins the_keyring_keeps -- --ignored' | tee /tmp/keyring.txt
 grep -q "the_keyring_keeps_a_password ... ok" /tmp/keyring.txt
 if ldd /usr/bin/boomzip | grep "not found"; then exit 1; fi
+# UnRAR throws when a file is damaged. The package is linked in its own way, so this could end it.
+boomzip test tests/samples/solid.rar
+head -c 200 tests/samples/filter_e8.rar >/tmp/cut.rar
+if boomzip test /tmp/cut.rar 2>/tmp/cut.txt; then exit 1; fi
+grep "is damaged" /tmp/cut.txt
 mkdir -p shots
 boomzip zip shots/sample.zip src README.md
 ls -l /usr/bin/boomzip dist >shots/size.txt

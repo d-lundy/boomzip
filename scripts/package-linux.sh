@@ -3,9 +3,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-# A panic ends the program, so nobody reads the tables for unwinding. The second flag packs the
-# list of addresses, which needs glibc 2.36. Together they save about 1 MB.
-export RUSTFLAGS="-C force-unwind-tables=no -C link-arg=-Wl,-z,pack-relative-relocs"
+# The flag packs the list of addresses, which needs glibc 2.36 and saves about 1 MB. The linker
+# script leaves out tables that nobody reads, which saves 2 MB more.
+export RUSTFLAGS="-C link-arg=-Wl,-z,pack-relative-relocs"
+cpu=$(uname -m | tr '[:lower:]' '[:upper:]')
+export "CARGO_TARGET_${cpu}_UNKNOWN_LINUX_GNU_LINKER=$PWD/scripts/link-linux.sh"
 cargo build --release --locked
 # A program needs the glibc it was built with, or a newer one. 2.39 is Ubuntu 24.04, and Debian 13 has 2.41.
 glibc=$(objdump -T "${CARGO_TARGET_DIR:-target}/release/boomzip" | grep -oE 'GLIBC_2\.[0-9]+' | sort -uV | tail -1)
@@ -64,5 +66,5 @@ END
 	rm -r "$deb"
 	scripts/check-size.sh "deb" "dist/$name.deb" 9000
 fi
-scripts/check-size.sh "Linux app" "dist/$name/bin/boomzip" 18500
+scripts/check-size.sh "Linux app" "dist/$name/bin/boomzip" 17500
 scripts/check-size.sh "tar.gz" "dist/$name.tar.gz" 9000
