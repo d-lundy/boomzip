@@ -149,6 +149,11 @@ pub fn clean_up() {
     let _ = copies().clean();
 }
 
+/// A new private folder for something temporary.
+pub fn folder() -> std::io::Result<PathBuf> {
+    copies().folder()
+}
+
 /// Removes large copies that nobody needs any more when the app ends.
 pub fn clean_up_at_the_end() {
     copies().remove_dragged(LONG_AGO);

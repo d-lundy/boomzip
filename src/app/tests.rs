@@ -1022,6 +1022,57 @@ fn the_settings_window(cx: &mut TestAppContext) {
     assert_eq!(cx.windows().len(), 1, "only the archive is left");
 }
 
+#[gpui::test]
+fn updates_are_offered_and_never_forced(cx: &mut TestAppContext) {
+    use super::updates::{self, Stage};
+    use boomzip::update::Release;
+    let test = Test::new();
+    let (shell, cx) = window(cx);
+    open(&shell, test.path("s.zip"), cx);
+    let of = |cx: &mut VisualTestContext| cx.update(|_, cx| settings::get(cx).updates);
+    let show = |stage: Stage, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| updates::pretend(stage, cx));
+        spoken(cx)
+    };
+    const QUESTION: &str = "Should boomzip check for updates?";
+    assert!(!spoken(cx).contains(QUESTION), "built without a key");
+    assert!(
+        !show(Stage::Quiet, cx).contains(QUESTION),
+        "the first start"
+    );
+    let twice = vec![test.path("s.zip"), test.path("t.zip")];
+    cx.update(|_, cx| settings::change(cx, |s| s.recent = twice));
+    assert!(spoken(cx).contains(QUESTION) && of(cx).is_none());
+    cx.update(|_, cx| updates::allow(false, cx));
+    assert!(!spoken(cx).contains(QUESTION));
+    assert_eq!(of(cx), Some(false));
+
+    let found = Stage::Found(Release::pretend("9.9.9").unwrap());
+    let now = show(found.clone(), cx);
+    assert!(now.contains("boomzip 9.9.9 is available") && now.contains("What’s New"));
+    // This copy can't replace itself, so the page opens, and nothing else happens.
+    assert!(now.contains("Download…"));
+    cx.update(|_, cx| updates::update(cx));
+    assert!(!spoken(cx).contains("is available"));
+    assert_eq!(
+        cx.opened_url().unwrap(),
+        "https://example.invalid/tag/v9.9.9"
+    );
+    assert!(cx.update(|_, cx| matches!(updates::stage(cx), Stage::Found(_))));
+
+    let progress = std::sync::Arc::new(Progress::new());
+    let version = boomzip::update::Version::parse("9.9.9").unwrap();
+    let now = show(Stage::Getting(version, progress.clone()), cx);
+    assert!(now.contains("Getting boomzip 9.9.9") && progress.check().is_ok());
+    assert!(show(Stage::Failed("No way.".into()), cx).contains("No way."));
+    // Windows that are only there for one job have no room for it.
+    shell.update(cx, |s, cx| {
+        s.quick = true;
+        cx.notify();
+    });
+    assert!(!spoken(cx).contains("No way."));
+}
+
 /// The buttons that Windows and Linux windows have, and what is around them.
 #[gpui::test]
 fn windows_with_their_own_title_bar(cx: &mut TestAppContext) {
@@ -1700,6 +1751,10 @@ fn picture() {
         if page == "3" {
             cx.update(|cx| settings::change(cx, |s| s.format = MakeFormat::TarGz));
         }
+        cx.update(|cx| {
+            let release = boomzip::update::Release::pretend("0.3.0").unwrap();
+            super::updates::pretend(super::updates::Stage::Found(release), cx);
+        });
         let new = |window: &mut gpui::Window, cx: &mut App| {
             cx.new(|cx| {
                 let mut settings = SettingsWindow::new(window, cx);
@@ -1740,6 +1795,11 @@ fn picture() {
                 ("menu", _) => shell.open_menu(super::view::OpenMenu::Main, window, cx),
                 (_, Some(("compress", paths))) => {
                     shell.ask_how(std::env::split_paths(paths).collect(), window, cx)
+                }
+                ("ask", _) => super::updates::pretend(super::updates::Stage::Quiet, cx),
+                (_, Some(("new", version))) => {
+                    let release = boomzip::update::Release::pretend(version).unwrap();
+                    super::updates::pretend(super::updates::Stage::Found(release), cx);
                 }
                 (_, Some(("fail", text))) => shell.fail(text.replace('_', " "), cx),
                 (_, Some(("update", file))) => {

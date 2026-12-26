@@ -15,6 +15,7 @@ app = [
     "dep:futures",
     "dep:gpui",
     "dep:gpui_platform",
+    "dep:minisign-verify",
     "dep:objc2",
     "dep:objc2-app-kit",
     "dep:objc2-foundation",
@@ -40,6 +41,7 @@ getrandom = "0.4"
 hmac = "0.13"
 libc = "0.2"
 lzma-rust2 = "0.27"
+minisign-verify = { version = "0.3.2", optional = true }
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 ppmd-rust = "1.6"
 rawzip = "0.5"

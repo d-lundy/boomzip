@@ -11,15 +11,15 @@ use std::time::{Duration, Instant};
 use boomzip::{Error, Password, Progress, printable};
 use futures::channel::oneshot;
 use gpui::{
-    App, Context, Div, Global, Role, SharedString, Stateful, SystemNotification, Window, div,
-    prelude::*, px,
+    App, Context, Div, ElementId, Global, Role, SharedString, Stateful, SystemNotification, Window,
+    div, prelude::*, px,
 };
 
 use super::look::{CARD_CORNER, Colors, SMALL, STATUS_ICON, button, icon, icon_button};
 use super::sheet::{Answer, Retry};
 use super::view::{Shell, words};
 use super::{motion, pile};
-use super::{passwords, settings};
+use super::{passwords, settings, updates};
 
 /// How many big jobs work at the same time, in all windows together.
 const AT_ONCE: usize = 2;
@@ -401,12 +401,18 @@ impl Shell {
         .detach();
     }
 
-    /// All jobs, one below the other.
+    /// All jobs, one below the other, and what there is to say about updates.
     pub fn job_list(&self, colors: Colors, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let now = Instant::now();
         let is_shown = |job: &&Job| !job.is_active() || job.shown_from <= now;
         let mut shown = self.jobs.iter().filter(is_shown).peekable();
-        shown.peek()?;
+        let update = match self.quick {
+            true => None,
+            false => updates::message(colors, cx),
+        };
+        if shown.peek().is_none() && update.is_none() {
+            return None;
+        }
         Some(
             div()
                 .id("jobs")
@@ -419,6 +425,7 @@ impl Shell {
                     list.max_h(px(200.0)).border_t_1().border_color(colors.line)
                 })
                 .overflow_y_scroll()
+                .children(update)
                 .children(shown.map(|job| {
                     // Once when it appears, and again when it ends.
                     let id = ("job-in", job.id * 2 + u64::from(job.is_active()));
@@ -429,19 +436,7 @@ impl Shell {
 
     fn job(&self, job: &Job, colors: Colors, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = job.id;
-        let line = div()
-            .id(("job", id))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(12.0))
-            .min_h(px(52.0))
-            .px(px(12.0))
-            .py(px(8.0))
-            .rounded(px(CARD_CORNER))
-            .border_1()
-            .border_color(colors.line)
-            .bg(colors.raised);
+        let line = card(("job", id), colors);
         let message = || div().flex_1().min_w_0().flex().flex_col().gap(px(2.0));
         let what = &job.what;
         let end = |label: &'static str, cx: &mut Context<Self>| {
@@ -524,6 +519,23 @@ impl Shell {
                 .child(end("Dismiss", cx)),
         }
     }
+}
+
+/// What a message lies on.
+pub fn card(id: impl Into<ElementId>, colors: Colors) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(12.0))
+        .min_h(px(52.0))
+        .px(px(12.0))
+        .py(px(8.0))
+        .rounded(px(CARD_CORNER))
+        .border_1()
+        .border_color(colors.line)
+        .bg(colors.raised)
 }
 
 /// A guess, once there is enough to go by.

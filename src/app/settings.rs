@@ -15,6 +15,10 @@ pub struct Settings {
     pub trash: bool,
     /// Whether a password was ever kept. Until then, the system's store is left alone.
     pub has_passwords: bool,
+    /// Whether to look for new versions, once the user has said so, and when that was last, in
+    /// seconds since 1970.
+    pub updates: Option<bool>,
+    pub looked: Option<u64>,
     /// The archives that were opened last, newest first.
     pub recent: Vec<PathBuf>,
     /// Size of the parts. Only for one time, like the next one.
@@ -50,6 +54,8 @@ impl Settings {
                 "hide_names" => all.hide_names = value == "yes",
                 "skip_junk" => all.skip_junk = value == "yes",
                 "trash" => all.trash = value == "yes",
+                "updates" => all.updates = Some(value == "yes"),
+                "looked" => all.looked = value.parse().ok(),
                 "has_passwords" => all.has_passwords = value == "yes",
                 "recent" if all.recent.len() < MOST_RECENT => all.recent.push(value.into()),
                 _ => {}
@@ -77,6 +83,12 @@ impl Settings {
             yes(self.trash),
             yes(self.has_passwords),
         );
+        if let Some(updates) = self.updates {
+            text.push_str(&format!("updates={}\n", yes(updates)));
+        }
+        if let Some(looked) = self.looked {
+            text.push_str(&format!("looked={looked}\n"));
+        }
         // A name that isn't one line of text can't be kept.
         let recent = self.recent.iter().filter_map(|path| path.to_str());
         for path in recent.filter(|path| !path.contains(['\n', '\r']) && path.trim() == *path) {
@@ -154,6 +166,8 @@ mod tests {
                     skip_junk: true,
                     trash: true,
                     has_passwords: true,
+                    updates: Some(true),
+                    looked: Some(1_800_000_000),
                     recent: vec!["/a = b/c.zip".into(), "/é.7z".into()],
                     ..Settings::default()
                 };

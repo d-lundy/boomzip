@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use boomzip::MakeFormat;
 use gpui::{
-    AnyElement, App, Context, Div, FocusHandle, FontWeight, Role, ScrollHandle, Stateful, Toggled,
-    Window, WindowHandle, div, prelude::*, px, size,
+    AnyElement, App, Context, Div, FocusHandle, FontWeight, Role, ScrollHandle, SharedString,
+    Stateful, Toggled, Window, WindowHandle, div, prelude::*, px, size,
 };
 
 use super::default_app::{self, Next, State};
@@ -14,6 +14,7 @@ use super::look::{
 };
 use super::settings::{self, Settings};
 use super::sheet::{KINDS, LEVELS, TARS, about, kind};
+use super::updates::{self, Stage};
 use super::view::{BAR, words};
 use super::{CloseWindow, NextControl, PreviousControl, frame};
 
@@ -246,7 +247,13 @@ impl SettingsWindow {
             false => "Move archives to the trash after extracting",
         };
         let has_recent = !settings.recent.is_empty();
-        vec![
+        let looks = updates::exist(cx).then(|| {
+            let is_on = settings.updates == Some(true);
+            switch("Check for updates", Some(updates::PROMISE), is_on, colors)
+                .on_click(cx.listener(move |_, _, _, cx| updates::allow(!is_on, cx)))
+                .into_any_element()
+        });
+        let mut rows = vec![
             row("Open archives with boomzip", Some(note), colors)
                 .children(default_app)
                 .into_any_element(),
@@ -274,10 +281,64 @@ impl SettingsWindow {
                     })),
             )
             .into_any_element(),
-            row("Version", None, colors)
-                .child(words("version", env!("CARGO_PKG_VERSION")).text_color(colors.quiet))
-                .into_any_element(),
-        ]
+            self.version(colors, cx),
+        ];
+        let last = rows.len() - 1;
+        rows.splice(last..last, looks);
+        rows
+    }
+
+    /// The version, and whether there is a newer one.
+    fn version(&self, colors: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let version = env!("CARGO_PKG_VERSION");
+        let stage = updates::stage(cx);
+        let note: SharedString = match &stage {
+            Stage::Quiet => "".into(),
+            Stage::Looking => "Looking for a newer one…".into(),
+            Stage::Newest => "This is the newest one".into(),
+            Stage::Found(release) => format!("{} is available", release.version).into(),
+            Stage::Getting(version, progress) => {
+                let percent = progress.fraction().unwrap_or(0.0) * 100.0;
+                format!("Getting {version}, {percent:.0}%").into()
+            }
+            Stage::Ready(version, _) => format!("{version} is ready").into(),
+            Stage::Failed(reason) => reason.clone(),
+        };
+        let color = match stage {
+            Stage::Failed(_) => colors.error,
+            _ => colors.quiet,
+        };
+        let action = match stage {
+            _ if !updates::exist(cx) => None,
+            Stage::Quiet | Stage::Newest | Stage::Failed(_) => Some(
+                button("look", "Check Now", false, colors)
+                    .on_click(|_, _, cx| updates::look(true, cx)),
+            ),
+            Stage::Found(_) => Some(
+                button("update", updates::button_name(), false, colors)
+                    .on_click(|_, _, cx| updates::update(cx)),
+            ),
+            _ => None,
+        };
+        let about = div()
+            .min_w_0()
+            .child(words("version", format!("Version {version}")))
+            .when(!note.is_empty(), |about| {
+                about.child(
+                    words("version-note", note)
+                        .role(Role::Status)
+                        .text_size(px(SMALL))
+                        .text_color(color),
+                )
+            });
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(16.0))
+            .child(about)
+            .children(action)
+            .into_any_element()
     }
 
     fn compressing(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {

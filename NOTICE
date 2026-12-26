@@ -221,6 +221,7 @@ macro_rules_attribute v0.2.3 | Apache-2.0 OR MIT OR Zlib | https://github.com/da
 md-5 v0.11.0 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes
 memchr v2.8.4 | Unlicense OR MIT | https://github.com/BurntSushi/memchr
 memmap2 v0.9.12 | MIT OR Apache-2.0 | https://github.com/RazrFalcon/memmap2-rs
+minisign-verify v0.3.2 | MIT | https://github.com/jedisct1/rust-minisign-verify
 miniz_oxide v0.8.9 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 miniz_oxide v0.9.1 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 moxcms v0.8.2 | BSD-3-Clause OR Apache-2.0 | https://github.com/awxkee/moxcms.git

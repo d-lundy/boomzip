@@ -195,7 +195,7 @@ impl AssetSource for Icons {
         }
         let bytes: &[u8] = pictures!(
             "alert" "archive" "back" "check" "close" "code" "copy" "done"
-            "down" "eye" "eye-off" "file" "film" "folder" "folder-open"
+            "down" "download" "eye" "eye-off" "file" "film" "folder" "folder-open"
             "image" "link" "lock" "minus" "more" "music" "next" "pack"
             "plus" "search" "sliders" "square" "table" "text" "trash" "up"
         );
@@ -516,7 +516,7 @@ mod tests {
     /// New sizes have to come from the scheme.
     #[test]
     fn sizes_come_from_the_scheme() {
-        const SOURCES: [&str; 9] = [
+        const SOURCES: [&str; 10] = [
             include_str!("view.rs"),
             include_str!("sheet.rs"),
             include_str!("jobs.rs"),
@@ -526,6 +526,7 @@ mod tests {
             include_str!("files.rs"),
             include_str!("frame.rs"),
             include_str!("settings_window.rs"),
+            include_str!("updates.rs"),
         ];
         const SPACES: [f32; 9] = [1.0, 2.0, 4.0, 6.0, 8.0, 12.0, 16.0, 20.0, 24.0];
         let sizes = |source: &'static str, what: &str| -> Vec<&'static str> {

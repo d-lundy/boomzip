@@ -31,6 +31,8 @@ mod tarball;
 mod time;
 mod udf;
 mod unzip;
+#[cfg(feature = "app")]
+pub mod update;
 mod zip_writer;
 
 pub use archive::{Archive, Damage, Entry, Format, Kind, Selection, looks_like_archive};

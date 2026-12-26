@@ -38,6 +38,20 @@ $picture.Save("$PWD\shots\list.png")
 Stop-Process $app
 if ($title -ne "sample.zip") { throw "the archive was not opened" }
 
+# An update as the app starts it: the installer waits for the app to end, then starts it again.
+$app = Start-Process $bin -PassThru
+Start-Sleep 4
+$update = Start-Process $installer -ArgumentList "/SILENT", "/NORESTART", "/UPDATE=1", "/CURRENTUSER", "/LOG=$PWD\shots\update.txt" -PassThru
+Start-Sleep 5
+if ($update.HasExited) { throw "the update did not wait" }
+Stop-Process $app
+if (-not $update.WaitForExit(60000)) { throw "the update never ended" }
+Start-Sleep 5
+$new = @(Get-Process boomzip -ErrorAction SilentlyContinue)
+if ($new.Count -ne 1 -or $new[0].Id -eq $app.Id) { throw "boomzip was not started again" }
+$new | Stop-Process
+Start-Sleep 1
+
 function Wait-For($path) {
     foreach ($i in 1..60) {
         if ((Test-Path $path) -and -not (Get-Process boomzip -ErrorAction SilentlyContinue)) { return }

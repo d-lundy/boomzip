@@ -45,6 +45,10 @@ Name: "{autoprograms}\boomzip"; Filename: "{app}\boomzip.exe"; AppUserModelID: "
 ; The right-click entry below handles one item. This one handles many at once.
 Name: "{usersendto}\Compress with boomzip"; Filename: "{app}\boomzip.exe"; Parameters: "--compress"
 
+[Run]
+; After an update that boomzip started itself. Not with the administrator's rights.
+Filename: "{app}\boomzip.exe"; Flags: nowait runasoriginaluser; Check: IsUpdate
+
 [UninstallDelete]
 ; They list the archives opened last. An update doesn't uninstall, so it keeps them.
 Type: files; Name: "{userappdata}\boomzip\settings"
@@ -233,6 +237,34 @@ begin
       Stream.Free;
     except
       Result := True;
+    end;
+end;
+
+// src/app/install.rs starts it like this, just before boomzip ends.
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
+
+// Waits for boomzip to end. Another window of it may still work on something, so this asks.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Waited: Integer;
+begin
+  Result := '';
+  if not IsUpdate then
+    Exit;
+  Waited := 0;
+  while IsRunning do
+    if Waited < 100 then
+    begin
+      Sleep(100);
+      Waited := Waited + 1;
+    end
+    else if SuppressibleMsgBox('boomzip is still open. Close it, then choose Retry.', mbError, MB_RETRYCANCEL, IDCANCEL) = IDCANCEL then
+    begin
+      Result := 'boomzip is still open.';
+      Exit;
     end;
 end;
 

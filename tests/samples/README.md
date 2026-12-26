@@ -14,3 +14,8 @@ The same few files on four kinds of disc. `hdiutil makehybrid` of macOS made thr
 ## CAB
 
 Windows' own `makecab` made `lzx.cab`, with LZX and a window of 32 KB. The test makes the same files again to compare.
+
+## Updates
+
+What `update.txt` of a release looks like, signed with a key that was thrown away afterwards. `key.pub` is its public half.
+The files they name contain `a new boomzip` and a line end.

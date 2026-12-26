@@ -47,7 +47,16 @@ cat >/tmp/session.sh <<'END'
 set -eu
 boomzip shots/sample.zip 2>shots/log.txt &
 app=$!
-sleep 8
+# One color only would mean that nothing was drawn. The time tells a slow start from none.
+start=$(date +%s%N)
+until import -window root shots/list.png && test "$(identify -format %k shots/list.png)" -gt 20; do
+	waited=$((($(date +%s%N) - start) / 1000000))
+	if test $waited -gt 30000; then echo "nothing was drawn"; exit 1; fi
+	sleep 0.2
+done
+echo "drawn after $((($(date +%s%N) - start) / 1000000)) ms"
+# For the picture and the memory, once everything is there.
+sleep 3
 kill -0 $app
 import -window root shots/list.png
 grep VmRSS /proc/$app/status | tee shots/memory.txt
@@ -62,8 +71,6 @@ boomzip test "$work/a b 2.zip"
 END
 # Without -noreset, the screen starts again when a window closes, and the next one may find none.
 xvfb-run -a -s "-screen 0 1000x700x24 -noreset" sh /tmp/session.sh
-# One color only would mean that nothing was drawn.
-test "$(identify -format %k shots/list.png)" -gt 20
 
 # The same on Wayland, where copying files works differently. Sway draws without a screen.
 sudo apt-get install -y sway wtype wl-clipboard grim >/dev/null

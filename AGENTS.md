@@ -25,12 +25,16 @@ Titles of pull requests and commits follow [Conventional Commits](https://www.co
 To release, set the version in `Cargo.toml`, wait until CI is green, then `gh workflow run Release -f notes="$(cat FILE)"`.
 That builds every file without tests, then makes the tag and the release. The notes live on GitHub, not in the repository.
 
+The owner runs `scripts/update-key.sh` once, before the first release that can update itself. Its key signs `update.txt`, which installed copies
+look for; if it gets lost, they can't update themselves any more. Nobody else needs to see it, and it never goes into the
+repository. `BOOMZIP_UPDATE_PAGE` and `BOOMZIP_UPDATE_KEY` build in another place and key, to try an update.
+
 On macOS, never run several `cargo test` side by side: each replaces the `boomzip` that the RAR tests start, and
 macOS then sometimes refuses to run it. Build once with `--no-run` and start the test programs themselves.
 
 `BOOMZIP_PICTURE=a.png BOOMZIP_OPEN=a.zip BOOMZIP_KEYS="down cmd-e" cargo test --features app-tests picture -- --ignored`
 draws the window into a file, without a screen (macOS). `BOOMZIP_LOOK=dark`, `BOOMZIP_SIZE=500x380` and
-`BOOMZIP_RECENT=a.zip:b.7z` choose the rest. Among the keys, `menu`, `hover:X,Y`, `click:X,Y`, `right:ROW`, `compress:PATHS`, `update:PATH` and `fail:Some_text` show those.
+`BOOMZIP_RECENT=a.zip:b.7z` choose the rest. Among the keys, `menu`, `hover:X,Y`, `click:X,Y`, `right:ROW`, `compress:PATHS`, `update:PATH`, `ask`, `new:0.3.0` (the messages about updates) and `fail:Some_text` show those.
 `BOOMZIP_KEYS=settings1`, `settings2` or `settings3` (with TAR) draws a page of the settings instead, and `BOOMZIP_LIKE=windows` or `linux` the title bar of those systems.
 
 Colors, sizes and controls follow [docs/design.md](docs/design.md), which boomshot shares. Tests check the contrast and the sizes.
@@ -55,8 +59,10 @@ Colors, sizes and controls follow [docs/design.md](docs/design.md), which boomsh
 | `src/packing.rs`, `src/deflate.rs`, `src/lock.rs` | compression, and encryption for ZIP |
 | `src/sys/` | everything that differs between macOS, Linux and Windows |
 | `src/cli.rs` | the command line |
+| `src/update.rs` | checks for a newer version, and downloads and verifies it |
 | `src/app/` | the window. `view.rs` is its main part, and `browser.rs` the list without any drawing |
 | `src/app/jobs.rs` | everything that takes time: the queue, progress, results and errors |
+| `src/app/updates.rs`, `src/app/install.rs` | what the windows show about updates, and putting one in place |
 | `src/app/files.rs`, `src/app/copies.rs` | opening, previewing and dragging out, through private temporary copies |
 | `src/app/edits.rs` | notices that an opened file was changed in another app, and asks before the archive is left |
 | `src/app/drag.rs`, `src/app/drag_x11.rs` | dragging out where GPUI can't |

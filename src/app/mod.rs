@@ -13,6 +13,7 @@ mod edits;
 mod field;
 mod files;
 mod frame;
+mod install;
 mod jobs;
 mod look;
 mod motion;
@@ -33,6 +34,7 @@ mod sheet;
 #[cfg(all(test, feature = "app-tests"))]
 mod tests;
 mod trash;
+mod updates;
 mod view;
 
 use std::path::PathBuf;
@@ -47,6 +49,7 @@ actions!(
     [
         NewWindow,
         OpenSettings,
+        LookForUpdates,
         Open,
         Compress,
         CompressFolder,
@@ -127,6 +130,11 @@ pub fn run(request: Request, files: Paths) {
         #[cfg(debug_assertions)]
         if rehearse(cx) {
             return;
+        }
+        // Not while a menu of the file manager is used: that window is gone in a moment.
+        if request == Request::Open {
+            updates::start(cx);
+            set_menus(cx);
         }
         if files.is_empty() {
             open_window(None, cx);
@@ -244,6 +252,12 @@ fn set_up(cx: &mut App) {
     set_up_field(cx);
     cx.on_action(|_: &NewWindow, cx| open_window(None, cx));
     cx.on_action(|_: &OpenSettings, cx| cx.defer(settings_window::open));
+    cx.on_action(|_: &LookForUpdates, cx| {
+        cx.defer(|cx| {
+            settings_window::open(cx);
+            updates::look(true, cx);
+        });
+    });
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(quit);
     cx.on_app_quit(|cx| cx.background_spawn(async { files::clean_up_at_the_end() }))
@@ -257,14 +271,18 @@ fn set_up(cx: &mut App) {
 }
 
 fn set_menus(cx: &mut App) {
+    let mut own = vec![
+        MenuItem::action("Settings…", OpenSettings),
+        MenuItem::separator(),
+        MenuItem::action("Hide boomzip", Hide),
+        MenuItem::separator(),
+        MenuItem::action("Quit boomzip", Quit),
+    ];
+    if updates::exist(cx) {
+        own.insert(0, MenuItem::action("Check for Updates…", LookForUpdates));
+    }
     cx.set_menus([
-        Menu::new("boomzip").items([
-            MenuItem::action("Settings…", OpenSettings),
-            MenuItem::separator(),
-            MenuItem::action("Hide boomzip", Hide),
-            MenuItem::separator(),
-            MenuItem::action("Quit boomzip", Quit),
-        ]),
+        Menu::new("boomzip").items(own),
         Menu::new("File").items([
             MenuItem::action("New Window", NewWindow),
             MenuItem::action("Open Archive…", Open),

@@ -1,0 +1,11 @@
+untrusted comment: only for tests
+RURq9RttKwSzZQqCRUUva9xmfyJ6qYplnWpXPWsanfJX8B0NRkHKoU7bxtBc21iNGjWBmvRDeEMSjTcS5NiGKs8f+mVs5kbAow0=
+trusted comment: only for tests
+/jfZsoutPjlzXk5Qp6FD8B2SnAtREWU5mlr0QTXQRVw56pMhbmOOkmup0beiBuFy+L55QNxgDoV38rWcOVAOCA==
+
+app=boomzip
+version=9.9
+later=something
+file=boomzip-9.9-macos-arm64.dmg 14 0543b93e3a2905735249448a91a6de9f9a12ed489b19286f91de26934827c64e
+file=boomzip-9.9-windows-x64-setup.exe 14 0543b93e3a2905735249448a91a6de9f9a12ed489b19286f91de26934827c64e
+file=boomzip-9.9-windows-arm64-setup.exe 14 0543b93e3a2905735249448a91a6de9f9a12ed489b19286f91de26934827c64e

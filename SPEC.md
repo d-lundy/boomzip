@@ -30,6 +30,9 @@ What boomzip makes has to open in the standard tools: 7-Zip, `unzip`, `tar`, `gz
   back into the archive only after a yes.
 - **Several jobs** can run at once, each with its own progress and cancel.
 - **Right-click menus** extract and compress with a small progress window, not the full one.
+- **Updates**: boomzip asks once, not at the first start, whether it may check for updates; then once a day while it is open.
+  One click downloads the update, puts it in place when no work is going on, and starts boomzip again. Linux and the
+  portable Windows version open the download page instead.
 - **Settings** are kept at once. boomzip becomes the usual app for archives only if you ask. On Windows, the last step is
   in Windows' own settings.
 - **An encrypted ZIP still shows its file names.** The window says so and offers 7z. It also says that the tools built into
@@ -48,7 +51,10 @@ What boomzip makes has to open in the standard tools: 7-Zip, `unzip`, `tar`, `gz
 - Attributes from an archive can't change what opens a file or whether the system trusts it.
 - Passwords never go to logs, settings, temporary files or arguments. They are remembered only if asked, in Keychain, Windows
   Credential Manager or the Linux Secret Service.
-- boomzip makes no network requests.
+- boomzip makes no network requests, unless the user agreed that it checks for updates, or asks for it. A check sends the
+  address of a file on GitHub and the name "boomzip", and nothing else. The command line never makes any.
+- An update is only used if `update.txt` is signed with boomzip's key, names a newer version, and lists the size and
+  SHA-256 of the file that was downloaded. Nothing is installed without a click, or while boomzip works on something.
 - Every reader is tested with hostile and randomly damaged archives.
 
 ## Systems
@@ -86,6 +92,8 @@ A change that breaks a limit needs a decision, not just a note. The package scri
   files from strangers, so it runs in a process of its own.
 - **Zstandard through the C library**, which reads faster than the Rust one and can also make files.
 - **All cores for ZIP, 7z, TAR.XZ and TAR.ZST.**
+- **An updater of our own**, with `curl` from the system for the download and minisign's own library for the signature. The
+  ready-made ones are for macOS only, or don't work with our installer.
 - **ISO files stay with the system.** Double-clicking one does what it did before, which is mounting it on macOS and Windows.
   boomzip is offered under "Open with" and in the right-click menu.
 - **CAB, DEB and RPM files stay with the system too**, which opens or installs them. A DEB file shows what it installs, and
@@ -106,6 +114,7 @@ A change that breaks a limit needs a decision, not just a note. The package scri
   such as discs that were written bit by bit.
 - CAB files with Quantum compression, CAB files whose contents go on in another CAB file, and RPM files that only hold the
   changes to an older version don't open. boomzip says so.
+- Checks for updates don't use a proxy that is only set in the system's settings.
 - Previews can take a while in solid archives. To reach one file, a solid RAR or an RPM must be read from the start, and a
   7z or CAB from the start of the block that holds the file.
 

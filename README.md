@@ -25,7 +25,7 @@
 
 - 🪶 **Small.** The Mac download is 3 MB, the Windows installer 5 MB. No web view inside.
 - ⚡ **Fast.** Compresses 16,445 files in half a second, where the tool built into macOS needs almost nine. [See the numbers](#speed).
-- 🔒 **Private.** It makes no network requests. Passwords stay in your system's own password store, and only if you ask.
+- 🔒 **Private.** It makes no network requests, unless you let it check for updates. Passwords stay in your system's own password store, and only if you ask.
 - 🛟 **Careful.** An archive is never changed in place, and nothing is replaced or run without asking you.
 
 ## What it does
@@ -93,6 +93,11 @@ Get the file for your system from the [latest release](https://github.com/d-lund
 macOS and Windows warn because boomzip isn't signed with a paid certificate.
 
 To make boomzip the app that archives open with, use Settings (⌘, or Ctrl+,).
+
+**Updates.** boomzip asks once whether it may check for updates. If you agree, it looks on GitHub once a day while it is
+open, and sends nothing about you or your files. On macOS, and on Windows with the installer, one click then updates it.
+On Linux and with the Windows `.zip`, it opens the download page. It never updates by itself, and it refuses anything
+that isn't signed with boomzip's key.
 
 <details>
 <summary><b>Where the right-click menus are</b></summary>

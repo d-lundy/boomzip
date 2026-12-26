@@ -47,7 +47,7 @@ pub fn make() -> Result<Next, String> {
 
 #[cfg(target_os = "macos")]
 #[cfg_attr(test, allow(dead_code))]
-mod system {
+pub mod system {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
@@ -87,7 +87,7 @@ mod system {
     }
 
     /// Where this app is, if it runs from a bundle.
-    fn own() -> Option<PathBuf> {
+    pub fn own() -> Option<PathBuf> {
         // SAFETY: getters without arguments that return an object, or nothing where it says so.
         let (id, url): (Option<Retained<NSString>>, Retained<NSURL>) = unsafe {
             let bundle: Retained<AnyObject> = msg_send![class!(NSBundle), mainBundle];
@@ -101,7 +101,7 @@ mod system {
 
     /// As on a disk image. macOS also runs an app from such a place if it wasn't moved since it was
     /// downloaded.
-    fn is_read_only(path: &Path) -> bool {
+    pub fn is_read_only(path: &Path) -> bool {
         let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
             return false;
         };
@@ -175,7 +175,8 @@ mod system {
 
 #[cfg(windows)]
 #[cfg_attr(test, allow(dead_code))]
-mod system {
+pub mod system {
+    use std::path::Path;
     use std::ptr::{null, null_mut};
 
     use windows_sys::Win32::System::Registry::{
@@ -212,6 +213,40 @@ mod system {
             )
         };
         result == 0
+    }
+
+    /// Whether the boomzip in this folder was installed for this user alone.
+    pub fn installed_for_me(folder: &Path) -> bool {
+        let key = wide(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\\
+             {5B1C4C7E-6B0E-4B7D-9C39-8C0D8E0B7A51}_is1",
+        );
+        let name = wide("InstallLocation");
+        let mut place = [0u16; 1024];
+        let mut size = size_of_val(&place) as u32;
+        // SAFETY: both names end with zero, and `size` says how much can be written.
+        let result = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_SZ,
+                null_mut(),
+                place.as_mut_ptr().cast(),
+                &raw mut size,
+            )
+        };
+        let end = place.iter().position(|&unit| unit == 0).unwrap_or(0);
+        let place = String::from_utf16_lossy(&place[..end]);
+        // With a separator at the end, which paths don't care about.
+        let same = |a: &Path, b: &Path| {
+            a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
+                || (a
+                    .canonicalize()
+                    .ok()
+                    .is_some_and(|a| b.canonicalize().is_ok_and(|b| a == b)))
+        };
+        result == 0 && same(folder, Path::new(&place))
     }
 
     /// What opens files with this ending, as the installer calls it.
@@ -267,7 +302,7 @@ mod system {
 
 #[cfg(target_os = "linux")]
 #[cfg_attr(test, allow(dead_code))]
-mod system {
+pub mod system {
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
 
