@@ -1,0 +1,94 @@
+# Checks and tests everything on every system, side by side, and tries the packages.
+name: CI
+on:
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", ".github/workflows/release.yml"]
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", ".github/workflows/release.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Faster builds. Nobody looks at these files afterwards.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  test:
+    strategy:
+      # One run shows the problems of every system.
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Ubuntu that boomzip supports, as in release.yml.
+          - { name: Linux, runner: ubuntu-24.04 }
+          - { name: macOS, runner: macos-latest }
+          - { name: Windows x64, runner: windows-latest, arch: x64 }
+          - { name: Windows ARM64, runner: windows-11-arm, arch: arm64 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - run: rustup default stable
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ matrix.name }}-${{ hashFiles('Cargo.lock') }}
+            ${{ matrix.name }}-
+      - name: Install what GPUI needs, and the tools that the tests compare with
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev \
+            mesa-vulkan-drivers xvfb x11-utils imagemagick \
+            zip unzip libarchive-tools 7zip xz-utils zstd bzip2
+
+      - run: cargo fmt --check
+        if: runner.os == 'Linux'
+      # The command line alone is built without the window.
+      - run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
+        if: runner.os == 'Linux'
+      - run: cargo clippy --locked --features app-tests --all-targets -- -D warnings
+
+      # Dragging files out needs an X server on Linux.
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} cargo test --locked --features app-tests
+      # Only the administrator can give files to other accounts.
+      - name: Test the owners of files as administrator
+        if: runner.os == 'Linux'
+        run: |
+          test=$(cargo test --locked --features app-tests --test attributes --no-run --message-format=json |
+            jq -r 'select(.target.name == "attributes" and .executable) | .executable')
+          sudo "$test"
+
+      # Even if a test failed, so that one run shows every problem.
+      - name: Package for Linux, install and use it
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: scripts/package-linux.sh && scripts/ci-linux.sh
+      - name: Package for macOS
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: scripts/package.sh
+      - name: Install Inno Setup, if it isn't there
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - name: Package for Windows
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        id: package
+        run: scripts/package-windows.ps1 -Arch ${{ matrix.arch }}
+      - name: Install and use it on Windows
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: scripts/ci-windows.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with: { name: "${{ matrix.name }}", path: shots, if-no-files-found: ignore }

@@ -1,0 +1,7 @@
+[Nemo Action]
+Name=Compress with boomzip
+Exec=boomzip --compress %F
+Icon-Name=io.github.d-lundy.boomzip
+Selection=notnone
+Extensions=any;
+Quote=double

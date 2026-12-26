@@ -1,0 +1,528 @@
+//! The settings window. Each change is kept at once.
+
+use std::time::Duration;
+
+use boomzip::MakeFormat;
+use gpui::{
+    AnyElement, App, Context, Div, FocusHandle, FontWeight, Role, ScrollHandle, Stateful, Toggled,
+    Window, WindowHandle, div, prelude::*, px, size,
+};
+
+use super::default_app::{self, Next, State};
+use super::look::{
+    BODY, CARD_CORNER, CONTROL, CORNER, Colors, ICON, SMALL, TITLE, button, choices, icon,
+};
+use super::settings::{self, Settings};
+use super::sheet::{KINDS, LEVELS, TARS, about, kind};
+use super::view::{BAR, words};
+use super::{CloseWindow, NextControl, PreviousControl, frame};
+
+/// The pages, in the order of the list at the side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    General,
+    Compressing,
+}
+
+const PAGES: [(Page, &str, &str); 2] = [
+    (Page::General, "General", "sliders"),
+    (Page::Compressing, "Compressing", "archive"),
+];
+
+/// A page has at most this many rows.
+const MOST_ROWS: usize = 6;
+
+pub struct SettingsWindow {
+    pub page: Page,
+    /// Whether archives open with boomzip, once the system has said so.
+    pub default_app: Option<State>,
+    problem: Option<String>,
+    focus: FocusHandle,
+    /// One for each row, to know which one Tab went to.
+    rows: [FocusHandle; MOST_ROWS],
+    scroll: ScrollHandle,
+}
+
+/// Shows the settings, in a window that may be open already.
+pub fn open(cx: &mut App) {
+    let open = cx
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<SettingsWindow>());
+    if let Some(open) = open {
+        let _ = open.update(cx, |_, window, _| window.activate_window());
+        return;
+    }
+    let sizes = [size(px(680.0), px(460.0)), size(px(600.0), px(320.0))];
+    let options = frame::options("Settings", sizes, false, cx);
+    let opening: gpui::Task<_> = cx.open_window(options, |window, cx| {
+        cx.new(|cx| SettingsWindow::new(window, cx))
+    });
+    cx.spawn(async move |_| -> gpui::Result<()> {
+        let _: WindowHandle<SettingsWindow> = opening.await?;
+        Ok(())
+    })
+    .detach_and_log_err(cx);
+}
+
+impl SettingsWindow {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+            .detach();
+        // Shortcuts have to go somewhere when a page or a button is gone.
+        cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx))
+            .detach();
+        // The user may have changed it in the system's own settings.
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.ask_system(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        let this = Self {
+            page: Page::General,
+            default_app: None,
+            problem: None,
+            focus,
+            rows: std::array::from_fn(|_| cx.focus_handle()),
+            scroll: ScrollHandle::new(),
+        };
+        this.ask_system(cx);
+        this
+    }
+
+    /// Finds out what opens archives now.
+    fn ask_system(&self, cx: &mut Context<Self>) {
+        let state = cx.background_spawn(async { default_app::state() });
+        cx.spawn(async move |this, cx| {
+            let state = state.await;
+            let _ = this.update(cx, |this, cx| {
+                this.default_app = Some(state);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn become_default(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.problem = None;
+        // The button goes away. Tab should go on from here.
+        window.focus(&self.rows[0], cx);
+        let made = cx.background_spawn(async { default_app::make() });
+        cx.spawn(async move |this, cx| {
+            let made = made.await;
+            let next = match made {
+                Ok(next) => next,
+                Err(reason) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.problem = Some(reason);
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            if let Next::Open(page) = next {
+                // The answer comes when the user is back in this window.
+                return cx.update(|cx| cx.open_url(page));
+            }
+            // The system takes a moment, and may ask the user first.
+            for pause in [100, 400, 1500, 4000] {
+                let pause = Duration::from_millis(pause);
+                cx.background_executor().timer(pause).await;
+                let state = cx.background_spawn(async { default_app::state() }).await;
+                let shown = this.update(cx, |this, cx| {
+                    this.default_app = Some(state);
+                    cx.notify();
+                });
+                if shown.is_err() || state == State::Yes {
+                    return;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn show(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page != page {
+            self.page = page;
+            self.scroll.set_offset(Default::default());
+        }
+        cx.notify();
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+        settings::change(cx, change);
+        // The menus and the other windows show some of them too.
+        super::set_menus(cx);
+        cx.refresh_windows();
+    }
+
+    /// Scrolls to the row that Tab went to.
+    fn show_focused_row(&self, window: &Window, cx: &mut Context<Self>) {
+        let is_in = |row: &FocusHandle| row.contains_focused(window, cx);
+        if let Some(row) = self.rows.iter().position(is_in) {
+            self.scroll.scroll_to_item(row);
+            cx.notify();
+        }
+    }
+
+    fn side(&self, colors: Colors, window: &Window, cx: &mut Context<Self>) -> Div {
+        let pages = PAGES.map(|(page, name, picture)| {
+            let is_on = self.page == page;
+            let color = if is_on { colors.focus } else { colors.quiet };
+            div()
+                .id(name)
+                .role(Role::Tab)
+                .aria_label(name)
+                .aria_selected(is_on)
+                .focusable()
+                .tab_stop(true)
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .h(px(CONTROL))
+                .px(px(6.0))
+                .rounded(px(CORNER))
+                .border_2()
+                .border_color(gpui::transparent_black())
+                .focus_visible(move |style| style.border_color(colors.focus))
+                .hover(move |style| style.bg(colors.hover))
+                .when(is_on, |tab| {
+                    tab.bg(colors.control).font_weight(FontWeight::SEMIBOLD)
+                })
+                .child(icon(picture, ICON, color))
+                .child(name)
+                .on_click(cx.listener(move |this, _, _, cx| this.show(page, cx)))
+        });
+        frame::round_side(div(), true, window)
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(188.0))
+            .border_r_1()
+            .border_color(colors.line)
+            .child(frame::bar(
+                div().flex_none().h(px(BAR)),
+                [true, false],
+                window,
+                cx,
+            ))
+            .child(
+                div()
+                    .id("pages")
+                    .role(Role::TabList)
+                    .aria_label("Pages")
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .px(px(8.0))
+                    .children(pages),
+            )
+    }
+
+    fn general(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let settings = settings::get(cx);
+        let note = match self.default_app {
+            Some(State::Yes) => "They do",
+            Some(State::Cannot(reason)) => reason,
+            _ if cfg!(windows) => "Windows opens its settings, where you can choose boomzip",
+            _ => "ZIP, 7z, RAR, TAR and the others",
+        };
+        let default_app = match self.default_app {
+            Some(State::No) => Some(
+                button("default-app", "Make Default", true, colors)
+                    .on_click(cx.listener(|this, _, window, cx| this.become_default(window, cx)))
+                    .into_any_element(),
+            ),
+            Some(State::Yes) => Some(icon("check", ICON, colors.good).into_any_element()),
+            _ => None,
+        };
+        let trash = match cfg!(windows) {
+            true => "Move archives to the Recycle Bin after extracting",
+            false => "Move archives to the trash after extracting",
+        };
+        let has_recent = !settings.recent.is_empty();
+        vec![
+            row("Open archives with boomzip", Some(note), colors)
+                .children(default_app)
+                .into_any_element(),
+            switch(
+                trash,
+                Some("Only after everything in them was extracted"),
+                settings.trash,
+                colors,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.change(|settings| settings.trash = !settings.trash, cx);
+            }))
+            .into_any_element(),
+            row(
+                "Recent archives",
+                Some("The start screen shows the last five"),
+                colors,
+            )
+            .child(
+                button("clear-recent", "Clear", false, colors)
+                    .aria_label("Clear recent archives")
+                    .when(!has_recent, |button| button.opacity(0.4))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.change(|settings| settings.recent.clear(), cx);
+                    })),
+            )
+            .into_any_element(),
+            row("Version", None, colors)
+                .child(words("version", env!("CARGO_PKG_VERSION")).text_color(colors.quiet))
+                .into_any_element(),
+        ]
+    }
+
+    fn compressing(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let settings = settings::get(cx);
+        let about = about(settings.format).trim_end_matches('.');
+        let is_tar = kind(settings.format) == MakeFormat::TarGz;
+        let tars = is_tar.then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(labels("Compress TAR with", None, colors))
+                .child(choices(
+                    "Compress TAR with",
+                    TARS,
+                    settings.format,
+                    |this: &mut Self, format, cx| this.change(|s| s.format = format, cx),
+                    colors,
+                    cx,
+                ))
+                .into_any_element()
+        });
+        let mut rows = vec![
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(labels("Format", Some(about), colors))
+                .child(choices(
+                    "Format",
+                    KINDS,
+                    kind(settings.format),
+                    |this: &mut Self, to, cx| {
+                        this.change(
+                            |s| {
+                                if kind(s.format) != to {
+                                    s.format = to;
+                                }
+                            },
+                            cx,
+                        );
+                    },
+                    colors,
+                    cx,
+                ))
+                .into_any_element(),
+            row("Compression", None, colors)
+                .child(
+                    choices(
+                        "Compression",
+                        LEVELS,
+                        settings.level,
+                        |this: &mut Self, level, cx| this.change(|s| s.level = level, cx),
+                        colors,
+                        cx,
+                    )
+                    .flex_none()
+                    .w(px(220.0)),
+                )
+                .into_any_element(),
+            switch(
+                "Leave out .git, node_modules and similar folders",
+                None,
+                settings.skip_junk,
+                colors,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.change(|settings| settings.skip_junk = !settings.skip_junk, cx);
+            }))
+            .into_any_element(),
+            switch(
+                "Hide file names when there is a password",
+                Some(match settings.format {
+                    MakeFormat::SevenZip => "Then nobody can see what is inside",
+                    _ => "Only 7z can do this",
+                }),
+                settings.hide_names,
+                colors,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.change(|settings| settings.hide_names = !settings.hide_names, cx);
+            }))
+            .into_any_element(),
+        ];
+        rows.splice(1..1, tars);
+        rows
+    }
+}
+
+impl Render for SettingsWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = Colors::of(window);
+        let (rows, help) = match self.page {
+            Page::General => (self.general(colors, cx), None),
+            Page::Compressing => (
+                self.compressing(colors, cx),
+                Some(
+                    "“Compress with boomzip” in the right-click menu uses these as they are. \
+                     Otherwise boomzip asks first, starts with these, and keeps what you choose.",
+                ),
+            ),
+        };
+        let title = PAGES.iter().find(|(page, ..)| *page == self.page);
+        let title = title.map_or("", |(_, name, _)| name);
+        let bar = div().flex().flex_none().items_center().h(px(BAR)).child(
+            words("title", title)
+                .role(Role::Heading)
+                .ml(px(16.0))
+                .text_size(px(TITLE))
+                .font_weight(FontWeight::SEMIBOLD),
+        );
+        let last = rows.len() - 1;
+        let rows = rows.into_iter().zip(&self.rows).enumerate();
+        // Each one lies directly in what scrolls, so that it can be scrolled to.
+        let rows = rows.map(|(i, (row, focus))| {
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .justify_center()
+                .track_focus(focus)
+                .min_h(px(48.0))
+                .px(px(16.0))
+                .py(px(8.0))
+                .bg(colors.raised)
+                .border_color(colors.line)
+                .border_x_1()
+                .border_t_1()
+                .when(i == 0, |row| row.rounded_t(px(CARD_CORNER)))
+                .when(i == last, |row| row.rounded_b(px(CARD_CORNER)).border_b_1())
+                .child(row)
+        });
+        let content = frame::round_side(div(), false, window)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .bg(colors.list)
+            .child(frame::bar(bar, [false, true], window, cx))
+            .child(
+                div()
+                    .id("page")
+                    .track_scroll(&self.scroll)
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(24.0))
+                    .pt(px(4.0))
+                    .pb(px(24.0))
+                    .children(rows)
+                    .children(self.problem.clone().map(|problem| {
+                        words("problem", problem)
+                            .role(Role::Alert)
+                            .pt(px(12.0))
+                            .text_color(colors.error)
+                    }))
+                    .children(help.map(|help| {
+                        words("help", help)
+                            .flex_none()
+                            .pt(px(12.0))
+                            .text_size(px(SMALL))
+                            .text_color(colors.quiet)
+                    })),
+            );
+        let root = div()
+            .id("settings")
+            .track_focus(&self.focus)
+            .relative()
+            .size_full()
+            .flex()
+            .bg(colors.window)
+            .text_color(colors.text)
+            .text_size(px(BODY))
+            .on_action(cx.listener(|this, _: &NextControl, window, cx| {
+                window.focus_next(cx);
+                this.show_focused_row(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousControl, window, cx| {
+                window.focus_prev(cx);
+                this.show_focused_row(window, cx);
+            }))
+            .child(self.side(colors, window, cx))
+            .child(content);
+        frame::around(root, BAR, false, colors, window, cx)
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+    }
+}
+
+/// What a row is about, with a quiet line that explains it.
+fn labels(label: &'static str, note: Option<&'static str>, colors: Colors) -> Div {
+    div()
+        .min_w_0()
+        .child(words(("label", label.len()), label))
+        .children(note.map(|note| {
+            words(("note", label.len()), note)
+                .text_size(px(SMALL))
+                .text_color(colors.quiet)
+        }))
+}
+
+/// A label at the left. What changes it comes at the right.
+fn row(label: &'static str, note: Option<&'static str>, colors: Colors) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(16.0))
+        .child(labels(label, note, colors))
+}
+
+/// The whole row turns it on and off.
+fn switch(
+    label: &'static str,
+    note: Option<&'static str>,
+    is_on: bool,
+    colors: Colors,
+) -> Stateful<Div> {
+    row(label, note, colors)
+        .id(label)
+        .role(Role::Switch)
+        .aria_label(label)
+        .aria_toggled(Toggled::from(is_on))
+        .focusable()
+        .tab_stop(true)
+        .rounded(px(CORNER))
+        // The ring is not part of the row's width.
+        .px(px(6.0))
+        .mx(px(-8.0))
+        .border_2()
+        .border_color(gpui::transparent_black())
+        .focus_visible(move |style| style.border_color(colors.focus))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .w(px(36.0))
+                .h(px(20.0))
+                .p(px(2.0))
+                .rounded_full()
+                .map(|track| match is_on {
+                    true => track.bg(colors.accent).justify_end(),
+                    false => track.bg(colors.edge),
+                })
+                .child(div().size(px(16.0)).rounded_full().bg(gpui::white())),
+        )
+}

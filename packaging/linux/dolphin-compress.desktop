@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=all/all;
+Actions=run;
+X-KDE-Priority=TopLevel
+
+[Desktop Action run]
+Name=Compress with boomzip
+Icon=io.github.d-lundy.boomzip
+Exec=boomzip --compress %F

@@ -1,0 +1,7 @@
+[Nemo Action]
+Name=Extract with boomzip
+Exec=boomzip --extract %F
+Icon-Name=io.github.d-lundy.boomzip
+Selection=notnone
+Mimetypes=application/zip;application/x-7z-compressed;application/vnd.rar;application/x-rar;application/x-tar;application/gzip;application/x-compressed-tar;application/x-bzip;application/x-bzip2;application/x-bzip-compressed-tar;application/x-bzip2-compressed-tar;application/x-xz;application/x-xz-compressed-tar;application/zstd;application/x-zstd-compressed-tar;application/vnd.efi.iso;application/x-cd-image;application/x-iso9660-image;
+Quote=double

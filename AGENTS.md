@@ -1,0 +1,75 @@
+# Working on boomzip
+
+Small, fast and correct come before features. Say what a new library adds to the app's size.
+
+## Commands
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets --features app-tests -- -D warnings
+cargo test --features app-tests             # everything except the 4 GB test
+cargo test --release -- --ignored           # the 4 GB test: needs 20 GB of disk
+FUZZ_ROUNDS=100000 cargo test --release random_damage
+scripts/package.sh                          # app, disk image, sizes (package-linux.sh, package-windows.ps1)
+scripts/notice.sh                           # after changing a dependency
+```
+
+`--no-default-features` leaves out the window and builds much faster.
+
+CI tests everything on Linux, macOS, Windows x64 and Windows ARM64 with every push to `main` and every pull request.
+To release, set the version in `Cargo.toml`, wait until CI is green, then `gh workflow run Release -f notes="$(cat FILE)"`.
+That builds every file without tests, then makes the tag and the release. The notes live on GitHub, not in the repository.
+
+On macOS, never run several `cargo test` side by side: each replaces the `boomzip` that the RAR tests start, and
+macOS then sometimes refuses to run it. Build once with `--no-run` and start the test programs themselves.
+
+`BOOMZIP_PICTURE=a.png BOOMZIP_OPEN=a.zip BOOMZIP_KEYS="down cmd-e" cargo test --features app-tests picture -- --ignored`
+draws the window into a file, without a screen (macOS). `BOOMZIP_LOOK=dark`, `BOOMZIP_SIZE=500x380` and
+`BOOMZIP_RECENT=a.zip:b.7z` choose the rest. Among the keys, `menu`, `hover:X,Y`, `click:X,Y`, `right:ROW`, `compress:PATHS`, `update:PATH` and `fail:Some_text` show those.
+`BOOMZIP_KEYS=settings1`, `settings2` or `settings3` (with TAR) draws a page of the settings instead, and `BOOMZIP_LIKE=windows` or `linux` the title bar of those systems.
+
+Colors, sizes and controls follow [docs/design.md](docs/design.md), which boomshot shares. Tests check the contrast and the sizes.
+
+7-Zip isn't on every Mac, so the tests that need it are skipped there. CI on Linux and Windows runs them.
+
+## Where things are
+
+| File | Job |
+| --- | --- |
+| `src/archive.rs` | opens any archive: finds the format and picks the reader |
+| `src/unzip.rs`, `src/tarball.rs`, `src/seven.rs`, `src/rar.rs`, `src/iso.rs`, `src/udf.rs` | the readers |
+| `src/source.rs` | an archive's bytes; joins split archives |
+| `src/extract.rs` | puts items on disk safely; every reader goes through it |
+| `src/name.rs` | decoding names and making them safe |
+| `src/create.rs` | lists what goes in; `make_zip.rs`, `make_tar.rs` and `make_seven.rs` write it |
+| `src/zip_writer.rs` | the ZIP container |
+| `src/edit.rs` | adds, deletes, renames and updates in ZIP files by copying everything else byte for byte; `edit_tar.rs` and `edit_seven.rs` do the same for the others |
+| `src/attributes.rs` | tags, comments and other attributes, and which of them may go in or out |
+| `src/split.rs` | cuts a finished archive into parts |
+| `src/packing.rs`, `src/deflate.rs`, `src/lock.rs` | compression, and encryption for ZIP |
+| `src/sys/` | everything that differs between macOS, Linux and Windows |
+| `src/cli.rs` | the command line |
+| `src/app/` | the window. `view.rs` is its main part, and `browser.rs` the list without any drawing |
+| `src/app/jobs.rs` | everything that takes time: the queue, progress, results and errors |
+| `src/app/files.rs`, `src/app/copies.rs` | opening, previewing and dragging out, through private temporary copies |
+| `src/app/edits.rs` | notices that an opened file was changed in another app, and asks before the archive is left |
+| `src/app/drag.rs`, `src/app/drag_x11.rs` | dragging out where GPUI can't |
+| `src/app/clipboard.rs`, `src/app/clipboard_wayland.rs` | copying and pasting files; for X11 it is in `drag_x11.rs` |
+| `src/app/frame.rs` | the title bar, and on Windows and Linux the buttons and edges of a window |
+| `src/app/settings_window.rs`, `src/app/default_app.rs` | the settings, and making boomzip the usual app for archives |
+| `src/app/quick.rs` | the small window for right-click menus; `services.rs` receives them on macOS |
+| `src/app/change.rs`, `src/app/passwords.rs` | changing and testing the shown archive; the system's password store |
+| `packaging/` | what installers put on a system; `scripts/package*` build them, `scripts/ci-*` try them |
+
+## Rules that keep it safe
+
+- Names from an archive go through `name::clean` before anything else.
+- Nothing is written outside the hidden work folder, and links are made last.
+- An archive's sizes are claims. Never reserve memory or write data based on them alone.
+- Names shown to people go through `name::printable`.
+- Chunks must not depend on each other: a file can change while it is read.
+- `rar.rs` runs UnRAR, which is C++, only in a child process: `boomzip --read-rar`. The child never writes files.
+- Decoders get at most `Progress::most_memory`: 1 GB, or what the computer has after the user agreed.
+- Passwords never go to logs, settings, temporary files or arguments. The system's password store gets one only if the
+  user asks, and only after it worked.
+- An archive is never changed in place. The new one is written next to it, checked, and then takes its place.

@@ -1,0 +1,113 @@
+[package]
+name = "boomzip"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "A small, fast archive app"
+license = "GPL-3.0-only"
+repository = "https://github.com/d-lundy/boomzip"
+
+[features]
+default = ["app"]
+# The window. Without it, boomzip is a command-line tool only.
+app = [
+    "dep:futures",
+    "dep:gpui",
+    "dep:gpui_platform",
+    "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:objc2-foundation",
+    "dep:raw-window-handle",
+    "dep:unicode-segmentation",
+    "dep:windows",
+    "dep:wayland-client",
+    "dep:x11rb",
+]
+# For the window's tests.
+app-tests = ["app", "gpui/test-support", "gpui_platform/test-support", "dep:gpui_platform_apple"]
+
+[dependencies]
+aes = "0.9"
+bzip2 = "0.6"
+crc32fast = "1.5"
+deflate64 = "0.1"
+futures = { version = "0.3", optional = true }
+gpui = { version = "0.3.0", default-features = false, features = ["font-kit"], optional = true }
+gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "runtime_shaders", "wayland", "x11"], optional = true }
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+getrandom = "0.4"
+hmac = "0.13"
+libc = "0.2"
+lzma-rust2 = "0.27"
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
+ppmd-rust = "1.6"
+rawzip = "0.5"
+sevenz-rust2 = { version = "0.30", default-features = false, features = ["aes256", "bzip2", "compress", "deflate", "ppmd", "zstd"] }
+sha1 = "0.11"
+tar = { version = "0.4", default-features = false }
+unicode-segmentation = { version = "1", optional = true }
+unrar_sys = "0.5"
+zstd = { version = "0.14", default-features = false, features = ["zstdmt"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Only for pictures of the window in tests.
+gpui_platform_apple = { version = "0.3.0", features = ["font-kit"], optional = true }
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSEvent", "NSGraphicsContext", "NSPasteboard", "NSResponder", "NSWindow"], optional = true }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSDictionary", "NSError", "NSFileManager", "NSString", "NSURL"], optional = true }
+
+# For dragging files out. GPUI has the same versions.
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+raw-window-handle = { version = "0.6", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = { version = "0.31", optional = true }
+x11rb = { version = "0.13", features = ["allow-unsafe-code"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_SystemServices", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"], optional = true }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { version = "0.13", features = ["xtest"] }
+
+[dev-dependencies]
+proptest = "1"
+tempfile = "3"
+
+[profile.release]
+# 19% smaller than "s", and as fast, because the busy parts are listed below.
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+# Compression is where the time goes, so these are built for speed, not size.
+[profile.release.package.aes]
+opt-level = 3
+[profile.release.package.crc32fast]
+opt-level = 3
+[profile.release.package.deflate64]
+opt-level = 3
+[profile.release.package.libbz2-rs-sys]
+opt-level = 3
+[profile.release.package.lzma-rust2]
+opt-level = 3
+[profile.release.package.ppmd-rust]
+opt-level = 3
+[profile.release.package.sevenz-rust2]
+opt-level = 3
+[profile.release.package.sha1]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3
+[profile.release.package.zlib-rs]
+opt-level = 3

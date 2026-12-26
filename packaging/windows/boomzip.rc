@@ -1,0 +1,27 @@
+#pragma code_page(65001)
+1 ICON "boomzip.ico"
+#ifndef HAS_MANIFEST
+1 24 "boomzip.manifest"
+#endif
+1 VERSIONINFO
+FILEVERSION VERSION_NUMBERS
+PRODUCTVERSION VERSION_NUMBERS
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "boomzip"
+      VALUE "ProductName", "boomzip"
+      VALUE "FileVersion", VERSION_TEXT
+      VALUE "ProductVersion", VERSION_TEXT
+      VALUE "OriginalFilename", "boomzip.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
