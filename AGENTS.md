@@ -17,6 +17,11 @@ scripts/notice.sh                           # after changing a dependency
 `--no-default-features` leaves out the window and builds much faster.
 
 CI tests everything on Linux, macOS, Windows x64 and Windows ARM64 with every push to `main` and every pull request.
+`main` is protected: work on a branch and open a pull request. It can be squashed into `main` once "CI passed" is green.
+Pull requests that only change texts skip the tests.
+Titles of pull requests and commits follow [Conventional Commits](https://www.conventionalcommits.org), such as
+`feat: open CAB files` or `fix(linux): …`. The pull request's title and text become the commit on `main`. Types: `feat`, `fix`,
+`perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`. A `!` before the colon marks a breaking change.
 To release, set the version in `Cargo.toml`, wait until CI is green, then `gh workflow run Release -f notes="$(cat FILE)"`.
 That builds every file without tests, then makes the tag and the release. The notes live on GitHub, not in the repository.
 

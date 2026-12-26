@@ -100,7 +100,7 @@ To make boomzip the app that archives open with, use Settings (⌘, or Ctrl+,).
 | --- | --- |
 | macOS | Right-click, then Services or Quick Actions. Put the app in the Applications folder first. If nothing shows, turn it on in System Settings, under Keyboard Shortcuts, Services |
 | Windows | Right-click. On Windows 11, under "Show more options" |
-| Linux | Dolphin and Nemo, and Nautilus with the `python3-nautilus` package |
+| Linux | Dolphin, Nemo and Nautilus. Nautilus needs the `python3-nautilus` package, which `apt` installs along with the `.deb` |
 
 </details>
 

@@ -85,6 +85,8 @@ A change that breaks a limit needs a decision, not just a note. The package scri
   files from strangers, so it runs in a process of its own.
 - **Zstandard through the C library**, which reads faster than the Rust one and can also make files.
 - **All cores for ZIP, 7z, TAR.XZ and TAR.ZST.**
+- **ISO files stay with the system.** Double-clicking one does what it did before, which is mounting it on macOS and Windows.
+  boomzip is offered under "Open with" and in the right-click menu.
 - **No paid signing.** So macOS and Windows warn before the first start.
 - **GPL 3.0 only**, so that changed copies stay open. UnRAR's license forbids using its code to
   make RAR files, which the GPL alone doesn't allow, so NOTICE has an extra permission for UnRAR. Code from others under
@@ -95,10 +97,12 @@ A change that breaks a limit needs a decision, not just a note. The package scri
 - Nobody has used boomzip by hand on a real Linux computer yet. It was tested there on virtual screens with X11 and Sway,
   not with GNOME or KDE.
 - Windows 11 shows the right-click items under "Show more options". The main menu needs a signed package.
-- Nautilus needs the `python3-nautilus` package for its menu. Thunar has none.
-- ISO files that were written bit by bit (UDF with a virtual partition) or have compressed files inside don't open.
-- Double-clicking an ISO file still mounts it. boomzip is offered under "Open with" and in the right-click menu.
-- Solid 7z and RAR archives must be read from the start to reach one file, so previews there can take a while.
+- Nautilus needs the `python3-nautilus` package for its menu. The `.deb` recommends it, so `apt` normally installs it; with
+  the `.tar.gz` it has to be installed by hand. Thunar has no menu.
+- A few rare kinds of ISO files don't open: discs with compressed or interleaved files inside, and unusual UDF layouts,
+  such as discs that were written bit by bit.
+- Previews can take a while in solid archives. To reach one file, a solid RAR must be read from the start, and a 7z from the
+  start of the block that holds the file.
 
 ## Next
 

@@ -53,8 +53,7 @@ Architecture: $(dpkg --print-architecture)
 Maintainer: boomzip <noreply@users.noreply.github.com>
 Installed-Size: $(du -sk "$deb/usr" | cut -f1)
 Depends: $needs, libvulkan1, libwayland-client0, libxkbcommon0
-Recommends: mesa-vulkan-drivers, xdg-desktop-portal, libglib2.0-bin
-Suggests: python3-nautilus
+Recommends: mesa-vulkan-drivers, xdg-desktop-portal, libglib2.0-bin, python3-nautilus
 Section: utils
 Priority: optional
 Description: Small, fast archive app

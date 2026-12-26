@@ -3,10 +3,41 @@
 # extracts and compresses the way the file managers' menus do.
 set -eu
 cd "$(dirname "$0")/.."
-sudo apt-get install -y ./dist/*.deb desktop-file-utils >/dev/null
+sudo apt-get install -y --install-recommends ./dist/*.deb desktop-file-utils >/dev/null
 desktop-file-validate /usr/share/applications/io.github.d-lundy.boomzip.desktop
-python3 -m py_compile /usr/share/nautilus-python/extensions/boomzip.py 2>/dev/null ||
-	python3 -c 'import ast, sys; ast.parse(open("packaging/linux/nautilus-boomzip.py").read())'
+# The menu in Nautilus, with what the package recommends: both entries for a ZIP, one for other files.
+/usr/bin/python3 - <<'END'
+import sys
+import gi
+
+gi.require_version("Nautilus", "4.0")
+from gi.repository import Gio
+
+sys.path.insert(0, "/usr/share/nautilus-python/extensions")
+sys.dont_write_bytecode = True
+import boomzip
+
+menu = boomzip.BoomzipMenu()
+
+
+class File:
+    def __init__(self, kind):
+        self.kind = kind
+
+    def get_location(self):
+        return Gio.File.new_for_path("/tmp/a b")
+
+    def get_mime_type(self):
+        return self.kind
+
+
+def labels(kind):
+    return [item.props.label for item in menu.get_file_items([File(kind)])]
+
+
+assert labels("application/zip") == ["Extract with boomzip", "Compress with boomzip"]
+assert labels("text/plain") == ["Compress with boomzip"]
+END
 if ldd /usr/bin/boomzip | grep "not found"; then exit 1; fi
 mkdir -p shots
 boomzip zip shots/sample.zip src README.md
