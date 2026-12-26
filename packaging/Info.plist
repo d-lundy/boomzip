@@ -47,10 +47,10 @@
 				<string>io.github.d-lundy.boomzip.zst</string>
 			</array>
 		</dict>
-		<!-- Apart from the others, because "Make Default" leaves these alone: macOS opens them as discs. -->
+		<!-- Apart from the others, because "Make Default" leaves these alone: they are not what people mean by archives. -->
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>Disc image</string>
+			<string>Disc image or package</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
@@ -58,6 +58,9 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>public.iso-image</string>
+				<string>com.microsoft.cab</string>
+				<string>org.debian.deb-archive</string>
+				<string>com.redhat.rpm-archive</string>
 			</array>
 		</dict>
 	</array>
@@ -88,6 +91,9 @@
 				<string>com.rarlab.rar-archive</string>
 				<string>io.github.d-lundy.boomzip.zst</string>
 				<string>public.iso-image</string>
+				<string>com.microsoft.cab</string>
+				<string>org.debian.deb-archive</string>
+				<string>com.redhat.rpm-archive</string>
 			</array>
 		</dict>
 		<dict>
@@ -106,7 +112,7 @@
 			</array>
 		</dict>
 	</array>
-	<!-- macOS doesn't know these two. "Imported" means that another app may define them. -->
+	<!-- macOS doesn't know these. "Imported" means that another app may define them. -->
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>
@@ -141,6 +147,40 @@
 				<array>
 					<string>zst</string>
 					<string>tzst</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.debian.deb-archive</string>
+			<key>UTTypeDescription</key>
+			<string>Debian package</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.archive</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>deb</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.redhat.rpm-archive</string>
+			<key>UTTypeDescription</key>
+			<string>RPM package</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.archive</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>rpm</string>
 				</array>
 			</dict>
 		</dict>

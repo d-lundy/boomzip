@@ -9,7 +9,9 @@ use crate::extract::{Existing, Extracted, Output};
 use crate::lock::Password;
 use crate::packing::{MOST_MEMORY, Packing, wants_too_much};
 use crate::source::{self, Shared, Source};
-use crate::{Error, Progress, Result, edit_tar, iso, name, rar, seven, tarball, unzip};
+use crate::{
+    Error, Progress, Result, cab, deb, edit_tar, iso, name, rar, rpm, seven, tarball, unzip,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -21,6 +23,12 @@ pub enum Format {
     Packed(Packing),
     /// The image of a CD or DVD.
     Iso,
+    /// The cabinets that Windows and its installers use.
+    Cab,
+    /// A package of Debian or Ubuntu.
+    Deb,
+    /// A package of Fedora, Red Hat or openSUSE.
+    Rpm,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -103,6 +111,9 @@ enum Reader {
     Seven(Box<seven::Reader>),
     Tar(edit_tar::Links),
     Iso(iso::Reader),
+    Cab(cab::Reader),
+    Deb(Vec<tarball::Part>),
+    Rpm(Box<rpm::Reader>),
     Other,
 }
 
@@ -139,7 +150,8 @@ impl Archive {
             }
             Some(Format::Rar) => rar::list(path, password, progress)?,
             Some(Format::Tar(packing)) => {
-                let (entries, links) = tarball::list(&source, path, packing, progress)?;
+                let parts = tarball::whole(&source, packing);
+                let (entries, links) = tarball::list(&source, path, &parts, progress)?;
                 reader = Reader::Tar(links);
                 entries
             }
@@ -149,6 +161,22 @@ impl Archive {
             Some(Format::Iso) => {
                 let (iso, entries) = iso::open(&source, path, progress)?;
                 reader = Reader::Iso(iso);
+                entries
+            }
+            Some(Format::Cab) => {
+                let (cab, entries) = cab::open(&source, path, progress)?;
+                reader = Reader::Cab(cab);
+                entries
+            }
+            Some(Format::Deb) => {
+                let parts = deb::parts(&source, path)?;
+                let (entries, _) = tarball::list(&source, path, &parts, progress)?;
+                reader = Reader::Deb(parts);
+                entries
+            }
+            Some(Format::Rpm) => {
+                let (rpm, entries) = rpm::open(&source, path)?;
+                reader = Reader::Rpm(Box::new(rpm));
                 entries
             }
             Some(Format::Zip) | None => {
@@ -263,12 +291,18 @@ impl Archive {
             }
             (Reader::Seven(seven), _) => seven::extract(self, seven, selection, out, progress),
             (Reader::Iso(iso), _) => iso::extract(self, iso, selection, out, progress),
+            (Reader::Cab(cab), _) => cab::extract(self, cab, selection, out, progress),
+            (Reader::Deb(parts), _) => tarball::extract(self, parts, selection, out, progress),
+            (Reader::Rpm(rpm), _) => rpm::extract(self, rpm, selection, out, progress),
             (_, Format::Rar) => rar::extract(self, selection, out, progress),
             (_, Format::Packed(packing)) => {
                 tarball::extract_packed(self, packing, selection, out, progress)
             }
-            (_, Format::Tar(packing)) => tarball::extract(self, packing, selection, out, progress),
-            (_, Format::Zip | Format::SevenZip | Format::Iso) => {
+            (_, Format::Tar(packing)) => {
+                let parts = tarball::whole(&self.source, packing);
+                tarball::extract(self, &parts, selection, out, progress)
+            }
+            (_, _) => {
                 unreachable!("they have a reader")
             }
         }
@@ -315,9 +349,17 @@ impl Archive {
                 let items = iso::damaged(self, iso, progress)?;
                 return Ok(Damage { items, unknown: 0 });
             }
+            (Reader::Cab(cab), _) => {
+                let items = cab::damaged(self, cab, progress)?;
+                return Ok(Damage { items, unknown: 0 });
+            }
+            (Reader::Deb(parts), _) => tarball::damaged(self, parts, progress)?,
+            (Reader::Rpm(rpm), _) => rpm::damaged(self, rpm, progress)?,
             (Reader::Seven(seven), _) => seven::damaged(self, seven, progress)?,
             (_, Format::Rar) => rar::damaged(self, progress)?,
-            (_, Format::Tar(packing)) => tarball::damaged(self, packing, progress)?,
+            (_, Format::Tar(packing)) => {
+                tarball::damaged(self, &tarball::whole(&self.source, packing), progress)?
+            }
             _ => match self.test(progress) {
                 Ok(()) => return Ok(Damage::default()),
                 Err(Error::Damaged(_)) => (files().map(|e| e.path.clone()).collect(), 0),
@@ -334,12 +376,17 @@ impl Archive {
             (Reader::Zip(zip, _), _) => unzip::test(self, zip, progress),
             (Reader::Seven(seven), _) => seven::test(self, seven, progress),
             (Reader::Iso(iso), _) => iso::test(self, iso, progress),
+            (Reader::Cab(cab), _) => cab::test(self, cab, progress),
+            (Reader::Deb(parts), _) => tarball::test(self, parts, progress),
+            (Reader::Rpm(rpm), _) => rpm::test(self, rpm, progress),
             (_, Format::Rar) => rar::test(self, progress),
             (_, Format::Packed(packing)) => {
                 tarball::list_packed(&self.source, &self.path, packing, progress).map(drop)
             }
-            (_, Format::Tar(packing)) => tarball::test(self, packing, progress),
-            (_, Format::Zip | Format::SevenZip | Format::Iso) => {
+            (_, Format::Tar(packing)) => {
+                tarball::test(self, &tarball::whole(&self.source, packing), progress)
+            }
+            (_, _) => {
                 unreachable!("they have a reader")
             }
         })
@@ -385,6 +432,15 @@ fn detect(source: &Source, path: &Path, most_memory: u64) -> Result<Option<Forma
     }
     if rar::is_start(&start) {
         return Ok(Some(Format::Rar));
+    }
+    if cab::is_start(&start) {
+        return Ok(Some(Format::Cab));
+    }
+    if deb::is_start(&start) {
+        return Ok(Some(Format::Deb));
+    }
+    if rpm::is_start(&start) {
+        return Ok(Some(Format::Rpm));
     }
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let name = name.to_lowercase();

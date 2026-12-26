@@ -69,9 +69,9 @@ impl Read for Ahead {
     }
 }
 
-/// Runs `use_it` with a reader for the decompressed contents.
+/// Runs `use_it` with a reader for the decompressed contents of `packed`.
 pub(crate) fn decompressed<T>(
-    source: &Source,
+    packed: impl Read + Send,
     packing: Packing,
     progress: &Progress,
     use_it: impl FnOnce(&mut Ahead) -> Result<T>,
@@ -82,7 +82,7 @@ pub(crate) fn decompressed<T>(
             let packed = io::BufReader::with_capacity(
                 BUFFER,
                 Watched {
-                    inner: source.from(0),
+                    inner: packed,
                     progress,
                 },
             );
@@ -207,6 +207,26 @@ fn more_about(header: &tar::Header, read: &[u8]) -> (Attributes, Owner) {
     (attributes, owner)
 }
 
+/// A TAR file, or one of those that are inside a DEB file.
+#[derive(Clone, Debug)]
+pub(crate) struct Part {
+    pub at: u64,
+    pub length: u64,
+    pub packing: Option<Packing>,
+    /// The folder its items are shown in, with a slash at the end.
+    pub folder: &'static str,
+}
+
+/// A TAR file of its own.
+pub(crate) fn whole(source: &Source, packing: Option<Packing>) -> [Part; 1] {
+    [Part {
+        at: 0,
+        length: source.length(),
+        packing,
+        folder: "",
+    }]
+}
+
 /// One item while walking through a TAR file.
 struct Item {
     entry: Entry,
@@ -222,6 +242,7 @@ type Visit<'a> = dyn FnMut(&Item, &mut dyn Read) -> Result<()> + 'a;
 
 struct Walk<'a> {
     path: &'a Path,
+    folder: &'static str,
     notes: Vec<String>,
     /// Everything read since the last item, if attributes and owners are wanted.
     head: Option<Rc<RefCell<Vec<u8>>>>,
@@ -233,6 +254,7 @@ impl<'a> Walk<'a> {
     fn new(path: &'a Path) -> Self {
         Self {
             path,
+            folder: "",
             notes: Vec::new(),
             head: None,
             hidden: Vec::new(),
@@ -271,7 +293,7 @@ impl Walk<'_> {
             let modified = header.mtime().ok().and_then(|t| i64::try_from(t).ok());
             let mode = header.mode().ok();
             let size = entry.size();
-            let path = name::clean(&raw_name)?;
+            let path = name::clean(&format!("{}{raw_name}", self.folder))?;
             let target = entry.link_name_bytes().map(|l| l.into_owned());
 
             let (kind, original, link) = match kind {
@@ -283,7 +305,8 @@ impl Walk<'_> {
                 EntryType::Directory => (Kind::Folder, None, None),
                 EntryType::Symlink => (Kind::Link, None, Some(target.unwrap_or_default())),
                 EntryType::Link => {
-                    let original = name::clean(&name::decode(&target.unwrap_or_default()))?;
+                    let original = name::decode(&target.unwrap_or_default());
+                    let original = name::clean(&format!("{}{original}", self.folder))?;
                     (Kind::File, Some(original), None)
                 }
                 EntryType::XGlobalHeader => continue,
@@ -348,16 +371,31 @@ impl Walk<'_> {
     fn run(
         &mut self,
         source: &Source,
-        packing: Option<Packing>,
+        parts: &[Part],
         skip: bool,
         progress: &Progress,
         visit: &mut Visit,
     ) -> Result<()> {
-        let length = source.length();
-        progress.begin(length);
+        progress.begin(parts.iter().map(|part| part.length).sum());
+        for part in parts {
+            self.folder = part.folder;
+            self.part(source, part, skip, progress, visit)?;
+        }
+        Ok(())
+    }
+
+    fn part(
+        &mut self,
+        source: &Source,
+        part: &Part,
+        skip: bool,
+        progress: &Progress,
+        visit: &mut Visit,
+    ) -> Result<()> {
         let left = Rc::new(Cell::new(u64::MAX));
-        if let Some(packing) = packing {
-            return decompressed(source, packing, progress, |reader| {
+        let file = source.from(part.at);
+        if let Some(packing) = part.packing {
+            return decompressed(file.take(part.length), packing, progress, |reader| {
                 let limited = Limited {
                     inner: reader,
                     left: left.clone(),
@@ -373,16 +411,15 @@ impl Walk<'_> {
                 Ok(())
             });
         }
-        let file = source.from(0);
-        if skip {
+        if skip && part.at == 0 {
             let mut archive = tar::Archive::new(file);
             let entries = archive.entries_with_seek().map_err(|e| self.damaged(e))?;
-            return self.entries(entries, &left, Some(length), visit);
+            return self.entries(entries, &left, Some(part.length), visit);
         }
         let watched = io::BufReader::with_capacity(
             BUFFER,
             Watched {
-                inner: file,
+                inner: file.take(part.length),
                 progress,
             },
         );
@@ -428,7 +465,7 @@ pub(crate) fn list_packed(
     progress: &Progress,
 ) -> Result<Vec<Entry>> {
     progress.begin(source.length());
-    let size = decompressed(source, packing, progress, |reader| {
+    let size = decompressed(source.from(0), packing, progress, |reader| {
         copy(reader, |_| Ok(())).map_err(|e| unreadable(path, e))
     })?;
     Ok(vec![only_entry(path, source, size)])
@@ -438,13 +475,13 @@ pub(crate) fn list_packed(
 pub(crate) fn list(
     source: &Source,
     path: &Path,
-    packing: Option<Packing>,
+    parts: &[Part],
     progress: &Progress,
 ) -> Result<(Vec<Entry>, Links)> {
     let mut entries: Vec<Entry> = Vec::new();
     let mut links = Links::new();
     let mut walk = Walk::new(path);
-    walk.run(source, packing, true, progress, &mut |item, _| {
+    walk.run(source, parts, true, progress, &mut |item, _| {
         if !item.entry.path.is_empty() {
             entries.push(item.entry.clone());
             let original = item.original.clone();
@@ -522,7 +559,7 @@ pub(crate) fn extract_packed(
         return Ok(());
     }
     progress.begin(archive.source.length());
-    decompressed(&archive.source, packing, progress, |reader| {
+    decompressed(archive.source.from(0), packing, progress, |reader| {
         let mut new = output.file(&entry.path, None)?;
         copy(reader, |data| new.file.write_all(data).at(&new.path))
             .map_err(|e| unreadable(&archive.path, e))?;
@@ -532,7 +569,7 @@ pub(crate) fn extract_packed(
 
 pub(crate) fn extract(
     archive: &Archive,
-    packing: Option<Packing>,
+    parts: &[Part],
     selection: Option<&Selection>,
     output: &mut Output,
     progress: &Progress,
@@ -543,7 +580,7 @@ pub(crate) fn extract(
     walk.head = cfg!(unix).then(Rc::default);
     walk.run(
         &archive.source,
-        packing,
+        parts,
         false,
         progress,
         &mut |item, reader| {
@@ -596,12 +633,12 @@ pub(crate) fn extract(
     Ok(())
 }
 
-pub(crate) fn test(archive: &Archive, packing: Option<Packing>, progress: &Progress) -> Result<()> {
+pub(crate) fn test(archive: &Archive, parts: &[Part], progress: &Progress) -> Result<()> {
     let path = &archive.path;
     let mut walk = Walk::new(path);
     walk.run(
         &archive.source,
-        packing,
+        parts,
         false,
         progress,
         &mut |item, reader| {
@@ -617,7 +654,7 @@ pub(crate) fn test(archive: &Archive, packing: Option<Packing>, progress: &Progr
 /// The damaged item, if there is one, and how many before it are good.
 pub(crate) fn damaged(
     archive: &Archive,
-    packing: Option<Packing>,
+    parts: &[Part],
     progress: &Progress,
 ) -> Result<(Vec<String>, usize)> {
     let mut walk = Walk::new(&archive.path);
@@ -625,7 +662,7 @@ pub(crate) fn damaged(
     let mut current = None;
     let result = walk.run(
         &archive.source,
-        packing,
+        parts,
         false,
         progress,
         &mut |item, reader| {

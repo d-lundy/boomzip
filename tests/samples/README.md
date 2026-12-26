@@ -10,3 +10,7 @@ The password is always `password`.
 
 The same few files on four kinds of disc. `hdiutil makehybrid` of macOS made three of them, and `bsdtar` made
 `rockridge.iso`.
+
+## CAB
+
+Windows' own `makecab` made `lzx.cab`, with LZX and a window of 32 KB. The test makes the same files again to compare.

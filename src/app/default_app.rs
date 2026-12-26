@@ -282,9 +282,9 @@ mod system {
             .lines()
             .find_map(|line| line.strip_prefix("MimeType="));
         let types = line.unwrap_or_default().split(';');
-        // The desktop opens these as discs, and should go on doing so.
-        let is_disc = |kind: &str| kind.contains("iso") || kind.ends_with("cd-image");
-        types.filter(move |kind| !kind.is_empty() && !is_disc(kind))
+        // The desktop opens discs and installs packages, and should go on doing so.
+        const OTHERS: [&str; 7] = ["iso", "cd-image", "cab", "debian", "x-deb", "rpm", "redhat"];
+        types.filter(|kind| !kind.is_empty() && !OTHERS.iter().any(|other| kind.contains(other)))
     }
 
     /// Whether the desktop has the entry that starts boomzip.
@@ -336,7 +336,18 @@ mod system {
     #[test]
     fn the_entry_lists_the_types() {
         assert!(types().count() > 10 && types().all(|kind| kind.starts_with("application/")));
-        assert!(ENTRY.contains("iso9660") && !types().any(|kind| kind.contains("iso")));
+        for other in [
+            "x-iso9660-image",
+            "x-cd-image",
+            "ms-cab",
+            "binary-package",
+            "x-deb",
+        ] {
+            assert!(ENTRY.contains(other));
+            let is_there = types().any(|kind| kind.contains(other));
+            assert!(!is_there, "{other}");
+        }
+        assert!(!types().any(|kind| kind.contains("rpm") || kind.contains("redhat")));
     }
 }
 

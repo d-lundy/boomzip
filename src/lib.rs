@@ -2,7 +2,9 @@
 
 mod archive;
 mod attributes;
+mod cab;
 mod create;
+mod deb;
 mod deflate;
 mod disk;
 mod edit;
@@ -12,6 +14,7 @@ mod error;
 mod extract;
 mod iso;
 mod lock;
+mod lzx;
 mod make_seven;
 mod make_tar;
 mod make_zip;
@@ -19,6 +22,7 @@ mod name;
 mod packing;
 mod progress;
 mod rar;
+mod rpm;
 mod seven;
 mod source;
 mod split;

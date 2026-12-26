@@ -8,6 +8,9 @@ use flate2::bufread::MultiGzDecoder;
 /// needs.
 pub(crate) const MOST_MEMORY: u64 = 1 << 30;
 
+/// How LZMA data starts, with the settings that everybody uses.
+pub(crate) const LZMA: u8 = 0x5d;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Packing {
     Gz,
@@ -41,12 +44,16 @@ impl Packing {
 
     pub(crate) fn reader<'a>(
         self,
-        packed: impl BufRead + Send + 'a,
+        mut packed: impl BufRead + Send + 'a,
         most_memory: u64,
     ) -> io::Result<Box<dyn Read + Send + 'a>> {
         Ok(match self {
             Self::Gz => Box::new(MultiGzDecoder::new(packed)),
             Self::Bz2 => Box::new(bzip2::bufread::MultiBzDecoder::new(packed)),
+            // Old DEB and RPM files have LZMA data without the frame that XZ put around it later.
+            Self::Xz if packed.fill_buf()?.first() == Some(&LZMA) => Box::new(
+                lzma_rust2::LzmaReader::new_mem_limit(packed, in_kb(most_memory), None)?,
+            ),
             Self::Xz => Box::new(lzma_rust2::XzReader::new_mem_limit(
                 packed,
                 true,

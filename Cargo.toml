@@ -45,6 +45,7 @@ ppmd-rust = "1.6"
 rawzip = "0.5"
 sevenz-rust2 = { version = "0.30", default-features = false, features = ["aes256", "bzip2", "compress", "deflate", "ppmd", "zstd"] }
 sha1 = "0.11"
+sha2 = "0.11"
 tar = { version = "0.4", default-features = false }
 unicode-segmentation = { version = "1", optional = true }
 unrar_sys = "0.5"

@@ -17,6 +17,7 @@ One archive app for everyday use on macOS, Windows and Linux, that is small, fas
 | TAR, TAR.GZ, TAR.XZ, TAR.ZST, TAR.BZ2 | Yes | Yes | Yes |
 | RAR 4 and 5, also with a password | Yes | No, the license forbids it | No |
 | ISO, with Rock Ridge, Joliet or UDF | Yes | No | No |
+| CAB, DEB, RPM | Yes | No | No |
 | GZ, XZ, ZST, BZ2 around one file | Yes | Yes | No |
 | Split archives (`.001`, `.z01`, `.part1.rar`) | Yes | Yes, except RAR | Yes, except RAR |
 
@@ -64,16 +65,16 @@ A change that breaks a limit needs a decision, not just a note. The package scri
 
 | | Now | Limit |
 | --- | --- | --- |
-| macOS app | 6.4 MB | 7 MB |
-| macOS disk image | 3.0 MB | 3.5 MB |
-| Windows app | 9.1 MB | 10 MB |
-| Windows installer | 5.3 MB | 6 MB |
-| Windows portable ZIP | 5.3 MB | 6 MB |
-| Windows command | 2.3 MB | 3 MB |
-| Linux app | 18.0 MB | 18.5 MB |
-| Linux `.deb` | 6.3 MB | 9 MB |
-| Linux `.tar.gz` | 8.0 MB | 9 MB |
-| Command line only | 1.9 MB on macOS, 2.6 MB on Linux | 2.5 MB and 3 MB |
+| macOS app | 6.6 MB | 7 MB |
+| macOS disk image | 3.1 MB | 3.5 MB |
+| Windows app | 9.5 MB | 10 MB |
+| Windows installer | 5.5 MB | 6 MB |
+| Windows portable ZIP | 5.6 MB | 6 MB |
+| Windows command | 2.6 MB | 3 MB |
+| Linux app | 18.2 MB | 18.5 MB |
+| Linux `.deb` | 6.4 MB | 9 MB |
+| Linux `.tar.gz` | 8.1 MB | 9 MB |
+| Command line only | 2.1 MB on macOS, 2.6 MB on Linux | 2.5 MB and 3 MB |
 | Searching or sorting 100,000 items | 10 to 64 ms | 100 ms |
 | Memory of an idle window | 35 MB on macOS, 43 MB on Windows | 60 MB |
 
@@ -87,6 +88,8 @@ A change that breaks a limit needs a decision, not just a note. The package scri
 - **All cores for ZIP, 7z, TAR.XZ and TAR.ZST.**
 - **ISO files stay with the system.** Double-clicking one does what it did before, which is mounting it on macOS and Windows.
   boomzip is offered under "Open with" and in the right-click menu.
+- **CAB, DEB and RPM files stay with the system too**, which opens or installs them. A DEB file shows what it installs, and
+  its own information in a folder called `DEBIAN`, as `dpkg-deb -R` does. Signatures of packages are not checked.
 - **No paid signing.** So macOS and Windows warn before the first start.
 - **GPL 3.0 only**, so that changed copies stay open. UnRAR's license forbids using its code to
   make RAR files, which the GPL alone doesn't allow, so NOTICE has an extra permission for UnRAR. Code from others under
@@ -101,12 +104,14 @@ A change that breaks a limit needs a decision, not just a note. The package scri
   the `.tar.gz` it has to be installed by hand. Thunar has no menu.
 - A few rare kinds of ISO files don't open: discs with compressed or interleaved files inside, and unusual UDF layouts,
   such as discs that were written bit by bit.
-- Previews can take a while in solid archives. To reach one file, a solid RAR must be read from the start, and a 7z from the
-  start of the block that holds the file.
+- CAB files with Quantum compression, CAB files whose contents go on in another CAB file, and RPM files that only hold the
+  changes to an older version don't open. boomzip says so.
+- Previews can take a while in solid archives. To reach one file, a solid RAR or an RPM must be read from the start, and a
+  7z or CAB from the start of the block that holds the file.
 
 ## Next
 
 1. **1.0**: no new features. Fixes, accessibility, and a full check by hand on each system.
-2. **Later, maybe**: Linux on ARM64, opening CAB, DEB and RPM, comparing and converting archives.
+2. **Later, maybe**: Linux on ARM64, comparing and converting archives.
 
 **Not planned**: making RAR, repairing archives, cloud storage, accounts, tracking, plug-ins, phone versions, and DMG files, which macOS opens itself.

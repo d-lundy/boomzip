@@ -65,6 +65,25 @@ pub(crate) fn to_dos(unix: i64) -> (u16, u16) {
     }
 }
 
+/// The opposite of `to_dos`. `None` for what isn't a time.
+pub(crate) fn from_dos(date: u16, time: u16) -> Option<i64> {
+    let part = |all: u16, shift: u32, bits: u32| (all >> shift & ((1 << bits) - 1)) as u8;
+    let local = LocalTime {
+        year: 1980 + i32::from(date >> 9),
+        month: part(date, 5, 4),
+        day: part(date, 0, 5),
+        hour: part(time, 11, 5),
+        minute: part(time, 5, 6),
+        second: part(time, 0, 5) * 2,
+    };
+    let is_time = (1..=12).contains(&local.month)
+        && local.day > 0
+        && local.hour < 24
+        && local.minute < 60
+        && local.second < 60;
+    is_time.then(|| from_local(local)).flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,5 +120,8 @@ mod tests {
             (2026 - 1980, 12, 23)
         );
         assert_eq!((time >> 11, time >> 5 & 63, time & 31), (14, 35, 29));
+        assert_eq!(from_dos(date, time), Some(unix - 1));
+        assert_eq!(from_dos(0, 0), None);
+        assert_eq!(from_dos(date, 0xffff), None);
     }
 }

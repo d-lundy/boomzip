@@ -36,6 +36,7 @@
 | **TAR, TAR.GZ, TAR.XZ, TAR.ZST, TAR.BZ2** | Open, make and change them, and split into parts. TAR has no passwords of its own |
 | **RAR** | Open them, also with a password or in parts. The license of its code forbids making them |
 | **ISO** | Open them, also the ones that install Windows or Linux, without mounting the disc |
+| **CAB, DEB, RPM** | Open them, to see or take out what a package for Windows or Linux would install |
 | **GZ, XZ, ZST, BZ2** | Open and make them. Each holds a single file, so there is nothing to add or rename |
 
 Changing means adding, renaming and deleting files without unpacking the archive.

@@ -23,6 +23,11 @@ ARCHIVES = {
     "application/vnd.efi.iso",
     "application/x-cd-image",
     "application/x-iso9660-image",
+    "application/vnd.ms-cab-compressed",
+    "application/vnd.debian.binary-package",
+    "application/x-deb",
+    "application/x-rpm",
+    "application/x-redhat-package-manager",
 }
 
 

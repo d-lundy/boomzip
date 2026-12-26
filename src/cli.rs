@@ -45,8 +45,8 @@ Option for unzip:
 Option for everything that reads an archive:
   --more-memory  open archives that need more than 1 GB of memory
 
-Opens ZIP, 7z, RAR, TAR and ISO files, and GZ, bzip2, XZ and Zstandard. ZIP, 7z and TAR files
-can be changed. Passwords are asked for, or read from the input if it is not a terminal.
+Opens ZIP, 7z, RAR, TAR, ISO, CAB, DEB and RPM files, and GZ, bzip2, XZ and Zstandard. ZIP, 7z
+and TAR files can be changed. Passwords are asked for, or read from the input if it is not a terminal.
 ";
 
 /// Set by `--more-memory`.

@@ -60,7 +60,8 @@ test -f "$work/a b/README.md"
 timeout 30 boomzip --compress "$work/a b"
 boomzip test "$work/a b 2.zip"
 END
-xvfb-run -a -s "-screen 0 1000x700x24" sh /tmp/session.sh
+# Without -noreset, the screen starts again when a window closes, and the next one may find none.
+xvfb-run -a -s "-screen 0 1000x700x24 -noreset" sh /tmp/session.sh
 # One color only would mean that nothing was drawn.
 test "$(identify -format %k shots/list.png)" -gt 20
 

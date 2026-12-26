@@ -156,7 +156,7 @@ pub fn family(ending: &str) -> &'static str {
         b"mp4" | b"mov" | b"mkv" | b"avi" | b"webm" | b"m4v" => "film",
         b"mp3" | b"wav" | b"flac" | b"m4a" | b"aac" | b"ogg" | b"aiff" => "music",
         b"zip" | b"7z" | b"rar" | b"tar" | b"gz" | b"tgz" | b"bz2" | b"xz" | b"zst" | b"jar"
-        | b"dmg" | b"iso" => "pack",
+        | b"dmg" | b"iso" | b"cab" | b"deb" | b"rpm" => "pack",
         b"csv" | b"tsv" | b"xls" | b"xlsx" | b"numbers" | b"ods" => "table",
         b"txt" | b"md" | b"pdf" | b"doc" | b"docx" | b"rtf" | b"pages" | b"odt" | b"log" => "text",
         b"rs" | b"js" | b"ts" | b"tsx" | b"jsx" | b"py" | b"rb" | b"go" | b"c" | b"h" | b"cpp"

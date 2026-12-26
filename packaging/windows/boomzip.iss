@@ -107,6 +107,18 @@ Root: HKA; Subkey: "Software\Classes\.iso"; Flags: uninsdeletekeyifempty
 Root: HKA; Subkey: "Software\Classes\.iso\OpenWithProgids"; Flags: uninsdeletekeyifempty
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.iso"; Flags: uninsdeletekeyifempty
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\.cab"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\.cab\OpenWithProgids"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.cab"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\.deb"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\.deb\OpenWithProgids"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.deb"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.deb\shell"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\.rpm"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\.rpm\OpenWithProgids"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rpm"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rpm\shell"; Flags: uninsdeletekeyifempty
 
 ; What opens an archive. Windows asks the user before it changes a default.
 Root: HKA; Subkey: "Software\Classes\boomzip.archive"; ValueType: string; ValueData: "Archive"; Flags: uninsdeletekey
@@ -188,11 +200,23 @@ Root: HKA; Subkey: "Software\boomzip\Capabilities\FileAssociations"; ValueType: 
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.tzst\shell\boomzip.extract"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Extract with boomzip"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.tzst\shell\boomzip.extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\boomzip.exe,0"
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.tzst\shell\boomzip.extract\command"; ValueType: string; ValueData: """{app}\boomzip.exe"" --extract ""%1"""
-; Not among the capabilities, which would make boomzip the default: Windows opens these as discs.
+; Not among the capabilities, which would make boomzip the default: Windows opens discs and CAB files itself.
 Root: HKA; Subkey: "Software\Classes\.iso\OpenWithProgids"; ValueType: string; ValueName: "boomzip.archive"; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\boomzip.extract"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Extract with boomzip"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\boomzip.extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\boomzip.exe,0"
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.iso\shell\boomzip.extract\command"; ValueType: string; ValueData: """{app}\boomzip.exe"" --extract ""%1"""
+Root: HKA; Subkey: "Software\Classes\.cab\OpenWithProgids"; ValueType: string; ValueName: "boomzip.archive"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\boomzip.extract"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Extract with boomzip"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\boomzip.extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\boomzip.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.cab\shell\boomzip.extract\command"; ValueType: string; ValueData: """{app}\boomzip.exe"" --extract ""%1"""
+Root: HKA; Subkey: "Software\Classes\.deb\OpenWithProgids"; ValueType: string; ValueName: "boomzip.archive"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.deb\shell\boomzip.extract"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Extract with boomzip"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.deb\shell\boomzip.extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\boomzip.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.deb\shell\boomzip.extract\command"; ValueType: string; ValueData: """{app}\boomzip.exe"" --extract ""%1"""
+Root: HKA; Subkey: "Software\Classes\.rpm\OpenWithProgids"; ValueType: string; ValueName: "boomzip.archive"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rpm\shell\boomzip.extract"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Extract with boomzip"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rpm\shell\boomzip.extract"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\boomzip.exe,0"
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.rpm\shell\boomzip.extract\command"; ValueType: string; ValueData: """{app}\boomzip.exe"" --extract ""%1"""
 
 [Code]
 // Windows can't delete a program that runs, and then nothing would be left to remove it later.

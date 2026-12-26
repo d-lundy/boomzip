@@ -146,7 +146,7 @@ pub(crate) fn write(
     let troubles = Troubles::default();
     let keep = |out: &mut dyn Write| {
         let result = match job.packing {
-            Some(packing) => decompressed(source, packing, progress, |reader| {
+            Some(packing) => decompressed(source.from(0), packing, progress, |reader| {
                 rewrite(job, reader, out, work, progress)
             }),
             None => {
@@ -410,7 +410,7 @@ fn check(job: &Job, work: &Path) -> Result<()> {
         quiet.allow_memory();
     }
     let made = Source::open(work)?;
-    let (found, _) = tarball::list(&made, work, job.packing, &quiet)?;
+    let (found, _) = tarball::list(&made, work, &tarball::whole(&made, job.packing), &quiet)?;
     let linked: HashSet<&str> = job.links.iter().map(|(link, _)| &**link).collect();
     let mut expected = HashMap::new();
     for entry in &job.archive.entries {

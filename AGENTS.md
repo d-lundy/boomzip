@@ -42,7 +42,8 @@ Colors, sizes and controls follow [docs/design.md](docs/design.md), which boomsh
 | File | Job |
 | --- | --- |
 | `src/archive.rs` | opens any archive: finds the format and picks the reader |
-| `src/unzip.rs`, `src/tarball.rs`, `src/seven.rs`, `src/rar.rs`, `src/iso.rs`, `src/udf.rs` | the readers |
+| `src/unzip.rs`, `src/tarball.rs`, `src/seven.rs`, `src/rar.rs`, `src/iso.rs`, `src/udf.rs`, `src/cab.rs`, `src/deb.rs`, `src/rpm.rs` | the readers |
+| `src/lzx.rs` | the decoder for LZX, which CAB files use |
 | `src/source.rs` | an archive's bytes; joins split archives |
 | `src/extract.rs` | puts items on disk safely; every reader goes through it |
 | `src/name.rs` | decoding names and making them safe |

@@ -1817,6 +1817,9 @@ fn format_name(format: Format) -> &'static str {
         Format::Packed(Packing::Xz) => "XZ",
         Format::Packed(Packing::Zst) => "ZST",
         Format::Iso => "ISO",
+        Format::Cab => "CAB",
+        Format::Deb => "DEB",
+        Format::Rpm => "RPM",
     }
 }
 
@@ -1874,9 +1877,9 @@ pub fn file_name(path: &Path) -> String {
 
 /// Office documents are ZIP files too, but whoever drops one wants to compress it.
 fn has_archive_name(path: &Path) -> bool {
-    const NAMES: [&str; 21] = [
+    const NAMES: [&str; 24] = [
         "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst",
-        "iso", "jar", "cbz", "cbr", "cb7", "ipa", "apk", "001",
+        "iso", "cab", "deb", "rpm", "jar", "cbz", "cbr", "cb7", "ipa", "apk", "001",
     ];
     let Some(ending) = path.extension().and_then(|ending| ending.to_str()) else {
         return false;
