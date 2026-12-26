@@ -4,14 +4,15 @@ use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::thread;
 use std::time::Duration;
 
 use boomzip::{
-    Archive, Change, Damage, Error, Existing, IfExists, Kind, Level, MakeFormat, Options, Password,
-    Progress, Result, SMALLEST_PART, create, local_time, on_interrupt, printable, read_password,
-    remove,
+    Archive, Change, Damage, Error, Existing, IfExists, Kind, LeaveOut, Level, MakeFormat, Names,
+    Options, Password, Progress, Result, SMALLEST_PART, create, local_time, on_interrupt,
+    printable, read_password, remove,
 };
 
 const USAGE: &str = "\
@@ -24,11 +25,16 @@ Usage:
                                      or for one file .gz, .xz, .zst, .bz2
   boomzip unzip [--replace] ARCHIVE [FOLDER]
                                      extract, by default next to the archive
+  boomzip convert [OPTION…] ARCHIVE OUT
+                                     make an archive of another kind, with the options for zip
   boomzip list ARCHIVE               show what is inside
   boomzip test ARCHIVE               check every file without extracting
+  boomzip checksum ARCHIVE ITEM…     show the SHA-256 of files in an archive
   boomzip add ARCHIVE PATH…          add files to an archive
   boomzip delete ARCHIVE ITEM…       delete items from an archive
   boomzip rename ARCHIVE ITEM NAME   rename an item in an archive
+  boomzip move ARCHIVE ITEM… FOLDER  move items to a folder in an archive. / is the top level
+  boomzip mkdir ARCHIVE FOLDER       make a folder in an archive
 
 Options for zip:
   --replace      replace OUT if it exists
@@ -37,13 +43,17 @@ Options for zip:
   --password     ask for a password (.zip and .7z)
   --hide-names   hide the names of files as well (.7z)
   --skip-junk    leave out .git, node_modules and similar
+  --leave-out=NAMES
+                 leave out what has one of these names, such as '*.log, temp'
   --split=SIZE   make parts of at most this size, such as 100MB or 4GB
 
 Option for unzip:
   --replace      replace what is already there. Otherwise the new name gets a number
 
-Option for everything that reads an archive:
+Options for everything that reads an archive:
   --more-memory  open archives that need more than 1 GB of memory
+  --names=CODE   how old ZIP files write names, if the guess is wrong: cp437, cp850, cp852,
+                 cp866, cp1250, cp1251, cp1252, shift-jis, gbk, big5 or euc-kr
 
 Opens ZIP, 7z, RAR, TAR, ISO, CAB, DEB and RPM files, and GZ, bzip2, XZ and Zstandard. ZIP, 7z
 and TAR files can be changed. Passwords are asked for, or read from the input if it is not a terminal.
@@ -51,6 +61,8 @@ and TAR files can be changed. Passwords are asked for, or read from the input if
 
 /// Set by `--more-memory`.
 static MORE_MEMORY: AtomicBool = AtomicBool::new(false);
+/// Set by `--names`.
+static NAMES: OnceLock<Names> = OnceLock::new();
 
 pub fn run(args: &[OsString]) -> ExitCode {
     let mut args = args.to_vec();
@@ -61,6 +73,17 @@ pub fn run(args: &[OsString]) -> ExitCode {
     {
         args.remove(at);
         MORE_MEMORY.store(true, Relaxed);
+    }
+    let names = |arg: &OsString| Some(arg.to_str()?.strip_prefix("--names=")?.to_owned());
+    if let Some(at) = args
+        .iter()
+        .position(|arg| names(arg).is_some() && is_reading)
+    {
+        let code = names(&args.remove(at)).unwrap_or_default().to_lowercase();
+        match Names::ALL.into_iter().find(|names| names.code() == code) {
+            Some(names) => _ = NAMES.set(names),
+            None => return usage(),
+        }
     }
     let command = args.first().and_then(|a| a.to_str()).unwrap_or_default();
     let rest = args.get(1..).unwrap_or_default();
@@ -76,11 +99,24 @@ pub fn run(args: &[OsString]) -> ExitCode {
         },
         ("unzip", [archive]) if !is_option(archive) => unzip(archive, None, false),
         ("unzip", [archive, folder]) if !is_option(archive) => unzip(archive, Some(folder), false),
+        ("convert", [flags @ .., archive, output]) => {
+            // As for `zip`, where the output comes first.
+            let args: Vec<_> = flags.iter().chain([output, archive]).cloned().collect();
+            match zip_options(&args) {
+                Some((options, output, [archive])) => convert(archive, output, &options),
+                _ => return usage(),
+            }
+        }
         ("list", [archive]) => list(archive),
+        ("checksum", [archive, items @ ..]) if !items.is_empty() => checksums(archive, items),
         ("test", [archive]) => test(archive),
         ("add", [archive, paths @ ..]) if !paths.is_empty() => add(archive, paths),
         ("delete", [archive, items @ ..]) if !items.is_empty() => delete(archive, items),
         ("rename", [archive, item, name]) => rename(archive, item, name),
+        ("move", [archive, items @ .., folder]) if !items.is_empty() => {
+            move_items(archive, items, folder)
+        }
+        ("mkdir", [archive, folder]) => new_folder(archive, folder),
         ("--version" | "-V", []) => print(&format!("boomzip {}\n", env!("CARGO_PKG_VERSION"))),
         ("--help" | "-h" | "help", []) => print(USAGE),
         _ => return usage(),
@@ -119,8 +155,11 @@ fn zip_options(args: &[OsString]) -> Option<(Options, &OsString, &[OsString])> {
             "--best" => options.level = Level::Best,
             "--password" => password = true,
             "--hide-names" => options.hide_names = true,
-            "--skip-junk" => options.skip_junk = true,
-            flag => options.split = Some(size(flag.strip_prefix("--split=")?)?),
+            "--skip-junk" => options.leave_out.junk = true,
+            flag => match flag.strip_prefix("--leave-out=") {
+                Some(names) => options.leave_out.names.extend(LeaveOut::names_in(names)),
+                None => options.split = Some(size(flag.strip_prefix("--split=")?)?),
+            },
         }
     }
     let [output, inputs @ ..] = paths else {
@@ -180,8 +219,9 @@ fn with_password<T>(work: impl Fn(Option<&Password>) -> Result<T>) -> Result<T> 
 /// Windows and Linux start a program with the files to open as its arguments.
 #[cfg_attr(not(feature = "app"), allow(dead_code))]
 pub fn is_for_window(args: &[OsString]) -> bool {
-    const COMMANDS: [&str; 8] = [
-        "zip", "unzip", "list", "test", "add", "delete", "rename", "help",
+    const COMMANDS: [&str; 12] = [
+        "zip", "unzip", "convert", "list", "test", "checksum", "add", "delete", "rename", "move",
+        "mkdir", "help",
     ];
     args.first().is_none_or(|first| {
         !is_option(first)
@@ -224,6 +264,31 @@ fn unzip(archive: &OsString, folder: Option<&OsString>, replace: bool) -> Result
         with_progress(|p| Archive::open(archive, password, p)?.extract(folder, None, existing, p))
     })?;
     finished(&extracted.path, &extracted.notes)
+}
+
+fn convert(archive: &OsString, output: &OsString, options: &Options) -> Result<()> {
+    let created = with_password(|password| {
+        with_progress(|p| {
+            Archive::open(Path::new(archive), password, p)?.convert(Path::new(output), options, p)
+        })
+    })?;
+    finished(&created.path, &created.notes)
+}
+
+fn checksums(archive: &OsString, items: &[OsString]) -> Result<()> {
+    let items: Vec<_> = items
+        .iter()
+        .map(|i| i.to_string_lossy().into_owned())
+        .collect();
+    let sums = with_password(|password| {
+        with_progress(|p| {
+            let archive = Archive::open(Path::new(archive), password, p)?;
+            archive.checksums(&items, p)
+        })
+    })?;
+    let lines = sums.iter().zip(&items);
+    let lines = lines.map(|(sum, item)| format!("{sum}  {}\n", printable(item)));
+    print(&lines.collect::<String>())
 }
 
 fn list(archive: &OsString) -> Result<()> {
@@ -278,7 +343,7 @@ fn add(archive: &OsString, paths: &[OsString]) -> Result<()> {
         inputs: paths.iter().map(PathBuf::from).collect(),
         folder: String::new(),
         level: Level::default(),
-        skip_junk: false,
+        leave_out: LeaveOut::default(),
     };
     change(archive, &add)
 }
@@ -309,6 +374,33 @@ fn rename(archive: &OsString, old: &OsString, name: &OsString) -> Result<()> {
     change(archive, &rename)
 }
 
+/// A folder as people write it: `/` is the top level.
+fn folder(text: &OsString) -> String {
+    text.to_string_lossy().trim_matches('/').to_owned()
+}
+
+fn move_items(archive: &OsString, items: &[OsString], to: &OsString) -> Result<()> {
+    let paths: Result<_> = items.iter().map(|i| item(archive, i)).collect();
+    let folder = folder(to);
+    change(
+        archive,
+        &Change::Move {
+            paths: paths?,
+            folder,
+        },
+    )
+}
+
+fn new_folder(archive: &OsString, path: &OsString) -> Result<()> {
+    let path = folder(path);
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    let make = Change::NewFolder {
+        folder: folder.to_owned(),
+        name: name.to_owned(),
+    };
+    change(archive, &make)
+}
+
 fn finished(path: &Path, notes: &[String]) -> Result<()> {
     for note in notes {
         eprintln!("Note: {}", printable(note));
@@ -322,6 +414,9 @@ fn with_progress<T>(work: impl FnOnce(&Progress) -> Result<T>) -> Result<T> {
     let progress = Progress::new();
     if MORE_MEMORY.load(Relaxed) {
         progress.allow_memory();
+    }
+    if let Some(names) = NAMES.get() {
+        progress.read_names_as(*names);
     }
     let is_seen = io::stderr().is_terminal();
     let done = AtomicBool::new(false);

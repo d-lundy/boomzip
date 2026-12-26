@@ -6,13 +6,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use boomzip::Progress;
 use boomzip::update::{Problem, Release, Source, Version};
-use gpui::{AnyElement, App, Global, Role, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, App, Global, SharedString, div, prelude::*, px};
 
 use super::install::{self, Ready, Way};
 use super::jobs::card;
 use super::look::{Colors, SMALL, STATUS_ICON, button, icon, icon_button, text_button};
 use super::settings;
-use super::view::{Shell, words};
+use super::spoken::{Spoken, words};
+use super::view::Shell;
 use super::{files, motion, pile};
 
 const DAY: u64 = 24 * 60 * 60;
@@ -268,14 +269,14 @@ pub fn message(colors: Colors, cx: &App) -> Option<AnyElement> {
     let settings = settings::get(cx);
     // Not at the first start: first people want to see what this is.
     let is_question = settings.updates.is_none() && settings.recent.len() > 1;
-    let text = |what: SharedString, note: Option<&'static str>, role: Role| {
+    let text = |what: SharedString, note: Option<&'static str>| {
         div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .child(words("update-text", what).role(role))
+            .child(words("update-text", what).announced())
             .children(note.map(|note| {
                 words("update-note", note)
                     .text_size(px(SMALL))
@@ -293,7 +294,7 @@ pub fn message(colors: Colors, cx: &App) -> Option<AnyElement> {
             let what = format!("boomzip {version} is available");
             line()
                 .child(icon("download", STATUS_ICON, colors.focus))
-                .child(text(what.into(), None, Role::Status))
+                .child(text(what.into(), None))
                 .child(
                     text_button("update-news", "What’s New", colors)
                         .child("What’s New")
@@ -311,7 +312,7 @@ pub fn message(colors: Colors, cx: &App) -> Option<AnyElement> {
             let progress = progress.clone();
             line()
                 .child(
-                    text(what.clone().into(), None, Role::Status)
+                    text(what.clone().into(), None)
                         .gap(px(8.0))
                         .child(pile::progress(
                             ("update-progress", 0),
@@ -328,18 +329,17 @@ pub fn message(colors: Colors, cx: &App) -> Option<AnyElement> {
             let note = "boomzip starts again when the work is done";
             line()
                 .child(icon("done", STATUS_ICON, colors.good))
-                .child(text(what.into(), Some(note), Role::Status))
+                .child(text(what.into(), Some(note)))
         }
         Stage::Failed(reason) => line()
             .child(icon("alert", STATUS_ICON, colors.error))
-            .child(text(reason.clone(), None, Role::Alert))
+            .child(text(reason.clone(), None))
             .child(closes("Dismiss")),
         _ if is_question => line()
             .child(icon("download", STATUS_ICON, colors.focus))
             .child(text(
                 "Should boomzip check for updates?".into(),
                 Some(PROMISE),
-                Role::Status,
             ))
             .child(
                 button("update-allow", "Check for Updates", false, colors)

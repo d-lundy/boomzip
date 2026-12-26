@@ -7,14 +7,20 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use boomzip::{
-    Archive, Error, Existing, Format, IfExists, Kind, Level, MakeFormat, Options, Packing,
-    Password, Progress, Selection, create, looks_like_archive, use_rar_helper,
+    Archive, Error, Existing, Format, IfExists, Kind, LeaveOut, Level, MakeFormat, Options,
+    Packing, Password, Progress, Selection, create, looks_like_archive, use_rar_helper,
 };
 use common::*;
 use tempfile::{TempDir, tempdir};
 
 fn new_folder(dir: &TempDir, name: &str) -> PathBuf {
     let path = dir.path().join(name);
+    fs::create_dir(&path).unwrap();
+    path
+}
+
+fn make_folder(place: &Path, name: &str) -> PathBuf {
+    let path = place.join(name);
     fs::create_dir(&path).unwrap();
     path
 }
@@ -523,10 +529,13 @@ fn junk_is_left_out_only_when_asked() {
         fs::create_dir_all(tree.join(folder)).unwrap();
         fs::write(tree.join(folder).join("file"), "x").unwrap();
     }
-    let list = |skip_junk| {
+    let list = |junk, names: &str| {
         let archive = dir.path().join("a.zip");
         let options = Options {
-            skip_junk,
+            leave_out: LeaveOut {
+                junk,
+                names: LeaveOut::names_in(names),
+            },
             if_exists: IfExists::Replace,
             ..Options::default()
         };
@@ -534,8 +543,12 @@ fn junk_is_left_out_only_when_asked() {
         let opened = Archive::open(&archive, None, &Progress::new()).unwrap();
         (opened.entries.len(), created.notes)
     };
-    assert_eq!(list(false), (9, vec![]));
-    let (count, notes) = list(true);
+    assert_eq!(list(false, ""), (9, vec![]));
+    // What was chosen itself stays, whatever its name.
+    let (count, notes) = list(false, "SRC, proj*");
+    assert_eq!((count, &*notes[0]), (7, "Left out “src”."));
+    assert_eq!(list(false, "f*").0, 6);
+    let (count, notes) = list(true, "");
     assert_eq!(count, 3);
     assert_eq!(notes.len(), 1);
     assert!(notes[0].starts_with("Left out 2 items"), "{notes:?}");
@@ -862,4 +875,137 @@ fn other_tools_open_single_files_and_tars() {
         }
     }
     assert!(ran > 0 || cfg!(windows));
+}
+
+/// Every kind that can be opened, into every kind that can be made.
+#[test]
+fn archives_can_be_converted() {
+    let dir = tempdir().unwrap();
+    let tree = sample_tree(dir.path());
+    for from in [MakeFormat::Zip, MakeFormat::SevenZip, MakeFormat::TarXz] {
+        let place = new_folder(&dir, &format!("from{}", from.ending()));
+        let options = |format| Options {
+            format,
+            ..Options::default()
+        };
+        let old = place.join(format!("old{}", from.ending()));
+        create(&old, &[&tree], &options(from), &Progress::new()).unwrap();
+        let before = fs::read(&old).unwrap();
+        for to in MakeFormat::ALL.into_iter().filter(|f| !f.is_single()) {
+            let new = place.join(format!("new{}", to.ending()));
+            let archive = Archive::open(&old, None, &Progress::new()).unwrap();
+            let progress = Progress::new();
+            let created = archive.convert(&new, &options(to), &progress).unwrap();
+            assert_eq!(created.path, new);
+            assert_eq!(progress.fraction(), Some(1.0));
+            let out = make_folder(&place, &format!("out{}", to.ending()));
+            let made = Archive::open(&new, None, &Progress::new()).unwrap();
+            let extracted = made.extract(&out, None, Existing::Fail, &Progress::new());
+            assert_same(&tree, &extracted.unwrap().path);
+            let again = archive.convert(&new, &options(to), &Progress::new());
+            assert!(
+                matches!(again, Err(Error::Io { .. })),
+                "it is there already"
+            );
+        }
+        assert_eq!(fs::read(&old).unwrap(), before);
+        let names = fs::read_dir(&place).unwrap();
+        let names = names.map(|n| n.unwrap().file_name().into_string().unwrap());
+        assert!(names.into_iter().all(|name| !name.starts_with('.')));
+    }
+}
+
+#[test]
+fn a_converted_archive_has_its_own_password() {
+    let dir = tempdir().unwrap();
+    let (one, two) = (dir.path().join("one.txt"), dir.path().join("two.txt"));
+    fs::write(&one, "1").unwrap();
+    fs::write(&two, "2").unwrap();
+    let options = Options {
+        password: Some(Password::new("old")),
+        ..Options::default()
+    };
+    let old = dir.path().join("old.zip");
+    create(&old, &[&one, &two], &options, &Progress::new()).unwrap();
+    let new = dir.path().join("new.7z");
+    let options = Options {
+        format: MakeFormat::SevenZip,
+        password: Some(Password::new("new")),
+        hide_names: true,
+        ..Options::default()
+    };
+    let locked = Archive::open(&old, None, &Progress::new()).unwrap();
+    let result = locked.convert(&new, &options, &Progress::new());
+    assert!(matches!(result, Err(Error::PasswordNeeded)));
+    assert!(!new.exists());
+    locked.unlock(Password::new("old"));
+    locked.convert(&new, &options, &Progress::new()).unwrap();
+    let wrong = Archive::open(&new, Some(&Password::new("old")), &Progress::new());
+    assert!(wrong.is_err());
+    let made = Archive::open(&new, Some(&Password::new("new")), &Progress::new()).unwrap();
+    // Several items at the top get no folder around them.
+    let mut paths: Vec<_> = made.entries.iter().map(|e| &*e.path).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["one.txt", "two.txt"]);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 4);
+
+    // One file can be packed alone, but not two.
+    let packed = Options {
+        format: MakeFormat::Gz,
+        ..Options::default()
+    };
+    let result = made.convert(&dir.path().join("a.gz"), &packed, &Progress::new());
+    assert!(matches!(result, Err(Error::OnlyOneFile)));
+}
+
+#[test]
+fn checksums_of_files_in_archives() {
+    let dir = tempdir().unwrap();
+    let tree = new_folder(&dir, "t");
+    fs::write(tree.join("abc"), "abc").unwrap();
+    const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let zip = dir.path().join("a.zip");
+    create(&zip, &[&tree], &Options::default(), &Progress::new()).unwrap();
+    let archive = Archive::open(&zip, None, &Progress::new()).unwrap();
+    assert_eq!(archive.checksum("t/abc", &Progress::new()).unwrap(), ABC);
+    let direct = boomzip::checksum(&tree.join("abc"), &Progress::new());
+    assert_eq!(direct.unwrap(), ABC);
+    assert!(archive.checksum("t", &Progress::new()).is_err());
+    assert!(archive.checksum("t/gone", &Progress::new()).is_err());
+}
+
+#[test]
+fn checksums_of_several_files_in_a_solid_archive() {
+    let dir = tempdir().unwrap();
+    let tar = dir.path().join("a.tar.gz");
+    let file = fs::File::create(&tar).unwrap();
+    let packed = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+    let mut maker = tar::Builder::new(packed);
+    // On most disks of macOS and Windows, two of them have the same name.
+    let all = [("one", "1"), ("same", "2"), ("SAME", "3"), ("in/four", "4")];
+    for (name, contents) in all {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(contents.len() as u64);
+        header.set_mode(0o644);
+        maker
+            .append_data(&mut header, name, contents.as_bytes())
+            .unwrap();
+    }
+    maker.into_inner().unwrap().finish().unwrap();
+
+    let archive = Archive::open(&tar, None, &Progress::new()).unwrap();
+    assert!(archive.is_solid());
+    let paths = all.map(|(name, _)| name.to_owned());
+    let sums = archive.checksums(&paths, &Progress::new()).unwrap();
+    for ((name, contents), sum) in all.iter().zip(sums) {
+        let file = dir.path().join("plain");
+        fs::write(&file, contents).unwrap();
+        assert_eq!(
+            sum,
+            boomzip::checksum(&file, &Progress::new()).unwrap(),
+            "{name}"
+        );
+    }
+    let gone = ["one".to_owned(), "gone".to_owned()];
+    assert!(archive.checksums(&gone, &Progress::new()).is_err());
 }

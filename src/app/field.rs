@@ -2,12 +2,13 @@
 
 use std::ops::Range;
 
+use gpui::accesskit::{Node, TextPosition, TextSelection};
 use gpui::{
-    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, PaintQuad, Pixels, Point, Role, ShapedLine,
-    SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill,
-    point, prelude::*, px, relative, size,
+    A11ySubtreeBuilder, App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
+    GlobalElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, PaintQuad, Pixels,
+    Point, Role, ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window,
+    actions, div, fill, point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -189,6 +190,45 @@ impl Field {
             DOT.repeat(self.text.chars().count())
         } else {
             self.text.clone()
+        }
+    }
+
+    /// The characters and the cursor, so that a screen reader follows both while someone types.
+    fn spoken(&self) -> impl FnOnce(&mut A11ySubtreeBuilder) + 'static {
+        let shown = self.shown();
+        let lengths = characters(&shown);
+        let index = |at| character_at(&lengths, at);
+        let (start, end) = (self.selected.start, self.selected.end);
+        let (start, end) = (index(self.to_shown(start)), index(self.to_shown(end)));
+        let (anchor, focus) = match self.reversed {
+            true => (end, start),
+            false => (start, end),
+        };
+        let words = match self.secret {
+            true => Vec::new(), // Where words end would tell something about the password.
+            // A run of text has room for 255. The end of a very long one is one word.
+            false => {
+                let words = shown.unicode_word_indices();
+                words
+                    .filter_map(|(at, _)| index(at).try_into().ok())
+                    .collect()
+            }
+        };
+        move |builder| {
+            let id = builder.synthetic_node_id("text");
+            let mut run = Node::new(Role::TextRun);
+            run.set_value(shown);
+            run.set_character_lengths(lengths);
+            run.set_word_starts(words);
+            builder.push_child(id, run);
+            let place = |character_index| TextPosition {
+                node: id,
+                character_index,
+            };
+            builder.parent_node().set_text_selection(TextSelection {
+                anchor: place(anchor),
+                focus: place(focus),
+            });
         }
     }
 
@@ -383,6 +423,28 @@ impl EntityInputHandler for Field {
     }
 }
 
+/// How many bytes each character has, for a screen reader. Longer ones than it knows are split.
+fn characters(text: &str) -> Vec<u8> {
+    let mut lengths = Vec::new();
+    for character in text.graphemes(true) {
+        match u8::try_from(character.len()) {
+            Ok(length) => lengths.push(length),
+            Err(_) => lengths.extend(character.chars().map(|c| c.len_utf8() as u8)),
+        }
+    }
+    lengths
+}
+
+/// Which character starts at this byte.
+fn character_at(lengths: &[u8], byte: usize) -> usize {
+    let mut end = 0;
+    let is_before = |length: &&u8| {
+        end += usize::from(**length);
+        end <= byte
+    };
+    lengths.iter().take_while(is_before).count()
+}
+
 /// Draws the text, the selection and the cursor.
 struct Line {
     field: Entity<Field>,
@@ -529,6 +591,10 @@ impl Render for Field {
             })
             .aria_label(self.label.clone())
             .when(!self.secret, |field| field.aria_value(self.text.clone()))
+            .when(!self.placeholder.is_empty(), |field| {
+                field.aria_placeholder(self.placeholder.clone())
+            })
+            .a11y_synthetic_children(self.spoken())
             .key_context("Field")
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
@@ -644,5 +710,22 @@ impl Render for Field {
                 field: cx.entity(),
                 colors,
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn characters_for_a_screen_reader() {
+        let lengths = characters("aé\u{1F469}\u{200D}\u{1F680}b");
+        assert_eq!(lengths, [1, 2, 11, 1]);
+        let places = [0, 1, 3, 14, 15].map(|byte| character_at(&lengths, byte));
+        assert_eq!(places, [0, 1, 2, 3, 4]);
+        // One letter with more marks than fit into a number of this size.
+        let long = format!("e{}", "\u{301}".repeat(200));
+        assert_eq!(characters(&long).len(), 201);
+        assert_eq!(characters("").len(), 0);
     }
 }

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use boomzip::{Archive, Change, Damage, Kind, Progress, printable};
+use boomzip::{Archive, Change, Damage, Kind, Progress, checksum, printable};
 use gpui::{Context, Window};
 
 use super::jobs::{Finished, Locked, Turn};
@@ -39,9 +39,44 @@ impl Shell {
             folder: browser.folder.clone(),
             inputs,
             level: settings.level,
-            skip_junk: settings.skip_junk,
+            leave_out: settings.left_out(),
         };
         self.change(what, change, window, cx);
+    }
+
+    /// The dragged items were dropped on a folder of their own archive.
+    pub fn dropped_into(&mut self, folder: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // They don't leave the window any more.
+        self.files.stop_dragging();
+        if let Some(browser) = &self.browser {
+            self.move_to(browser.selected_paths(), folder, window, cx);
+        }
+    }
+
+    pub fn move_to(
+        &mut self,
+        paths: Vec<String>,
+        folder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(browser) = &self.browser else { return };
+        if let Some(problem) = browser.archive.move_problem(&paths, folder) {
+            return self.fail(printable(&problem), cx);
+        }
+        let above = |path: &String| path.rsplit_once('/').map_or("", |(above, _)| above) == folder;
+        if paths.iter().all(above) {
+            return;
+        }
+        let what = match paths.as_slice() {
+            [one] => format!(
+                "Moving “{}”",
+                printable(one.rsplit('/').next().unwrap_or(one))
+            ),
+            many => format!("Moving {} items", many.len()),
+        };
+        let folder = folder.to_owned();
+        self.change(what, Change::Move { paths, folder }, window, cx);
     }
 
     /// Whether the shown archive is being changed.
@@ -158,6 +193,48 @@ impl Shell {
                     notes: Vec::new(),
                     is_problem: damage != Damage::default(),
                 })
+            },
+            Some(Locked { path, retry }),
+            window,
+            cx,
+        );
+    }
+
+    /// The SHA-256 of the selected file, or of the archive itself.
+    pub fn find_checksum(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(browser) = &self.browser else { return };
+        let file = browser.only().filter(|row| row.kind == Kind::File);
+        let file = file.map(|row| browser.full_path(row));
+        self.find_checksum_of(browser.archive.clone(), file, window, cx);
+    }
+
+    fn find_checksum_of(
+        &mut self,
+        archive: Arc<Archive>,
+        file: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = archive.path.clone();
+        let name = match &file {
+            Some(file) => printable(file.rsplit('/').next().unwrap_or(file)),
+            None => file_name(&path),
+        };
+        let again = (archive.clone(), file.clone());
+        let retry: Retry = Box::new(move |this, answer, window, cx| {
+            answer.tell(&again.0);
+            this.find_checksum_of(again.0, again.1, window, cx);
+        });
+        self.start(
+            format!("Reading “{name}”"),
+            Turn::Now,
+            move |progress| match &file {
+                Some(file) => archive.checksum(file, progress),
+                None => checksum(&archive.path, progress),
+            },
+            move |this, sum, window, cx| {
+                this.show_checksum(name, sum, window, cx);
+                None
             },
             Some(Locked { path, retry }),
             window,

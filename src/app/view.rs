@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use boomzip::{
-    Archive, Created, Existing, Extracted, Format, IfExists, Kind, LocalTime, Options, Packing,
-    Password, Progress, Selection, all_parts, create, local_time, looks_like_archive, printable,
-    printable_size, suggested_name,
+    Archive, Created, Existing, Extracted, Format, IfExists, Kind, LocalTime, Names, Options,
+    Packing, Password, Progress, Selection, all_parts, create, local_time, looks_like_archive,
+    printable, printable_size, suggested_name,
 };
 use gpui::{
     Action, AnyElement, ClickEvent, Context, Div, DragMoveEvent, Entity, ExternalPaths,
@@ -20,8 +20,9 @@ use gpui::{
 };
 
 use super::browser::{Browser, Column, Pick, Row, Sort};
+use super::clipboard::CutItems;
 use super::edits::{After, Edits};
-use super::field::{Copy, Edited, Field, Paste};
+use super::field::{Copy, Cut, Edited, Field, Paste};
 use super::files::{Files, Rows};
 use super::frame;
 use super::jobs::{Finished, Job, Locked, Turn};
@@ -33,12 +34,14 @@ use super::motion;
 use super::preview::Preview;
 use super::settings::{self, Settings};
 use super::sheet::{Answer, Answers, Retry, Sheet, scroll_hint};
+use super::spoken::{Spoken, off, words, words_as};
 use super::trash::clear_away_after;
 use super::{
-    AddFiles, AddFolder, Cancel, CloseWindow, Compress, CompressFolder, Confirm, DeleteSelected,
-    Down, ExtendDown, ExtendUp, Extract, ExtractTo, ForgetPassword, LeaveFolder, LeaveSearch,
-    NewWindow, NextControl, Open, OpenSelected, OpenSettings, PreviousControl, Quit,
-    RenameSelected, Search, SelectAll, TestArchive, Up,
+    AddFiles, AddFolder, Cancel, CloseWindow, Compress, CompressFolder, Confirm, Convert,
+    DeleteSelected, Down, ExtendDown, ExtendUp, Extract, ExtractTo, ForgetPassword, LeaveFolder,
+    LeaveSearch, NewFolder, NewWindow, NextControl, Open, OpenSelected, OpenSettings,
+    PreviousControl, Quit, ReadNamesAs, RenameSelected, Search, SelectAll, ShowChecksum,
+    TestArchive, Up,
 };
 
 /// Heights of the bar at the top, the column heads and a row.
@@ -94,20 +97,21 @@ pub struct Shell {
     pub menu: Option<OpenMenu>,
     menu_focus: FocusHandle,
     /// One for each line of the menu, to know which one Tab went to.
-    pub menu_lines: [FocusHandle; 20],
+    pub menu_lines: [FocusHandle; 24],
     pub menu_scroll: ScrollHandle,
     /// A question that has to be answered first, and those after it.
     pub sheet: Option<Sheet>,
     pub later: VecDeque<Sheet>,
     pub sheet_focus: FocusHandle,
     /// One for each row of a sheet, to know which row Tab went to. A sheet has at most nine.
-    pub sheet_rows: [FocusHandle; 9],
+    pub sheet_rows: [FocusHandle; 10],
     pub sheet_scroll: ScrollHandle,
     /// The sheet's main button.
     pub confirm: FocusHandle,
     pub search: Entity<Field>,
     pub preview: Option<Preview>,
     pub files: Files,
+    pub cut: Option<CutItems>,
     pub edits: Edits,
     /// Where to extract to, if not next to the archive.
     pub destination: Option<PathBuf>,
@@ -156,6 +160,7 @@ impl Shell {
             unlocking: 0,
             menu: None,
             menu_focus: cx.focus_handle(),
+            cut: None,
             menu_lines: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             menu_scroll: ScrollHandle::new(),
             sheet: None,
@@ -202,6 +207,14 @@ impl Shell {
 
     pub fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.open_with(path, Answers::default(), window, cx);
+    }
+
+    /// Opens the shown archive again and reads its old names in another way.
+    pub fn read_names_as(&mut self, names: Names, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(browser) = &self.browser else { return };
+        let archive = &browser.archive;
+        let answers = Answers::for_names(archive, names);
+        self.open_with(archive.path.clone(), answers, window, cx);
     }
 
     fn open_with(
@@ -326,6 +339,33 @@ impl Shell {
 
     /// Makes an archive called `name` in `folder`, or one for each item with their own names.
     /// Never replaces anything: a name that is taken gets a number.
+    /// Makes an archive of another kind next to the shown one.
+    pub fn convert(
+        &mut self,
+        archive: Arc<Archive>,
+        output: PathBuf,
+        options: Options,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let again = (archive.clone(), output.clone(), options.clone());
+        let retry: Retry = Box::new(move |this, answer, window, cx| {
+            let (archive, output, options) = again;
+            answer.tell(&archive);
+            this.convert(archive, output, options, window, cx);
+        });
+        let path = archive.path.clone();
+        self.start(
+            format!("Converting to “{}”", file_name(&output)),
+            Turn::InLine,
+            move |progress| archive.convert(&output, &options, progress),
+            |_, created, _, _| Some(made(created)),
+            Some(Locked { path, retry }),
+            window,
+            cx,
+        );
+    }
+
     pub fn compress(
         &mut self,
         inputs: Vec<PathBuf>,
@@ -646,6 +686,15 @@ impl Shell {
             .on_action(cx.listener(|this, _: &TestArchive, window, cx| {
                 this.test_archive(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &Convert, window, cx| this.ask_format(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowChecksum, window, cx| {
+                this.find_checksum(window, cx);
+            }))
+            .when(browser.archive.names.is_some(), |root| {
+                root.on_action(cx.listener(|this, _: &ReadNamesAs, window, cx| {
+                    this.ask_names(window, cx);
+                }))
+            })
             .when(settings::get(cx).has_passwords, |root| {
                 root.on_action(
                     cx.listener(|this, _: &ForgetPassword, _, cx| this.forget_password(cx)),
@@ -667,12 +716,14 @@ impl Shell {
             root.on_action(
                 cx.listener(|this, _: &DeleteSelected, window, cx| this.ask_delete(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &Cut, _, cx| this.cut(cx)))
         })
         .when(browser.selected() == 1, |root| {
             root.on_action(
                 cx.listener(|this, _: &RenameSelected, window, cx| this.ask_name(window, cx)),
             )
         })
+        .on_action(cx.listener(|this, _: &NewFolder, window, cx| this.ask_folder_name(window, cx)))
     }
 
     /// Tab goes around inside a sheet or menu, never to what is behind it.
@@ -710,15 +761,15 @@ impl Shell {
     fn more_button(&self, colors: Colors, cx: &mut Context<Self>) -> Stateful<Div> {
         // Its tooltip would cover the menu.
         let keys = (self.menu != Some(OpenMenu::Main)).then_some("");
-        icon_button("menu", "more", "Menu", keys, colors).on_click(cx.listener(
-            |this, _, window, cx| {
+        icon_button("menu", "more", "Menu", keys, colors)
+            .aria_expanded(self.menu == Some(OpenMenu::Main))
+            .on_click(cx.listener(|this, _, window, cx| {
                 match this.menu.take() {
                     None => this.open_menu(OpenMenu::Main, window, cx),
                     Some(_) => window.focus(&this.focus, cx),
                 }
                 cx.notify();
-            },
-        ))
+            }))
     }
 
     fn start_screen(&self, colors: Colors, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -743,7 +794,8 @@ impl Shell {
             })
             .child(super::pile::pile(is_held, colors))
             .child(
-                words(
+                words_as(
+                    Role::Heading,
                     "invitation",
                     if is_held {
                         "Let go to drop them in"
@@ -751,7 +803,6 @@ impl Shell {
                         "Drop files or an archive here"
                     },
                 )
-                .role(Role::Heading)
                 .text_size(px(HERO))
                 .font_weight(FontWeight::SEMIBOLD),
             )
@@ -895,6 +946,7 @@ impl Shell {
             parts.splice(1..parts.len() - 2, [(hidden, "…".to_owned())]);
         }
         let last = parts.len() - 1;
+        let can_change = browser.archive.can_change();
         let crumb = |(i, (folder, name)): (usize, (String, String))| {
             let is_last = i == last;
             div()
@@ -903,24 +955,41 @@ impl Shell {
                 .min_w_0()
                 .when(i > 0, |crumb| crumb.child(icon("next", ICON, colors.quiet)))
                 .child(
-                    words(("crumb", i), name)
-                        .min_w_0()
-                        .truncate()
-                        .px(px(6.0))
-                        .py(px(4.0))
-                        .rounded(px(INNER_CORNER))
-                        .when(is_last, |crumb| crumb.font_weight(FontWeight::SEMIBOLD))
-                        .when(!is_last, |crumb| {
-                            frame::on_bar(crumb)
-                                .role(Role::Button)
-                                .text_color(colors.quiet)
-                                .hover(move |style| {
-                                    style.bg(colors.control).text_color(colors.text)
-                                })
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.browse(|browser| browser.go(&folder), window, cx);
-                                }))
-                        }),
+                    if is_last {
+                        words(("crumb", i), name)
+                    } else {
+                        // Not only "…".
+                        let spoken = match folder.is_empty() {
+                            true => name.clone(),
+                            false => file_name(Path::new(&folder)),
+                        };
+                        words_as(Role::Button, ("crumb", i), name).aria_label(spoken)
+                    }
+                    .debug_selector(move || format!("crumb-{i}"))
+                    .min_w_0()
+                    .truncate()
+                    .px(px(6.0))
+                    .py(px(4.0))
+                    .rounded(px(INNER_CORNER))
+                    .when(is_last, |crumb| crumb.font_weight(FontWeight::SEMIBOLD))
+                    .when(!is_last, |crumb| {
+                        let into = folder.clone();
+                        frame::on_bar(crumb)
+                            .when(can_change, |crumb| {
+                                crumb
+                                    .drag_over::<Rows>(move |style, _, _, _| {
+                                        style.bg(colors.selected).text_color(colors.text)
+                                    })
+                                    .on_drop(cx.listener(move |this, _: &Rows, window, cx| {
+                                        this.dropped_into(&into, window, cx);
+                                    }))
+                            })
+                            .text_color(colors.quiet)
+                            .hover(move |style| style.bg(colors.control).text_color(colors.text))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.browse(|browser| browser.go(&folder), window, cx);
+                            }))
+                    }),
                 )
         };
         div()
@@ -967,7 +1036,7 @@ impl Shell {
                     Some(keys("⌘↑", "Alt+Up")),
                     colors,
                 )
-                .when(at_top, |button| button.opacity(0.4))
+                .when(at_top, off)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.browse(
                         |b| {
@@ -1031,6 +1100,7 @@ impl Shell {
             .id("list")
             .role(Role::ListBox)
             .aria_label("Contents")
+            .takes_several()
             .key_context("List")
             .track_focus(&self.focus)
             .tab_stop(true)
@@ -1041,7 +1111,7 @@ impl Shell {
             .child(if count == 0 {
                 empty(
                     if is_search { "search" } else { "folder-open" },
-                    words("nothing", nothing),
+                    words("nothing", nothing).announced(),
                     colors,
                 )
                 .when(is_search, |place| {
@@ -1066,19 +1136,39 @@ impl Shell {
                         range
                             .filter_map(|i| Some((i, browser.rows.get(i)?)))
                             .map(|(i, row)| {
-                                let line =
-                                    line(i, row, browser.is_selected(i), room, &days, colors)
-                                        .aria_position_in_set(i + 1)
-                                        .aria_size_of_set(count)
-                                        .on_click(cx.listener(move |this, event, window, cx| {
-                                            this.clicked(i, event, window, cx);
-                                        }))
-                                        .on_mouse_down(
-                                            MouseButton::Right,
-                                            cx.listener(move |this, event, window, cx| {
-                                                this.clicked_right(i, event, window, cx);
-                                            }),
-                                        );
+                                let state = State {
+                                    is_selected: browser.is_selected(i),
+                                    is_cut: this.is_cut(&browser.full_path(row)),
+                                    // Only what is dragged is selected.
+                                    is_target: row.kind == Kind::Folder
+                                        && !browser.is_selected(i)
+                                        && browser.archive.can_change(),
+                                };
+                                let into = state.is_target.then(|| browser.full_path(row));
+                                let line = line(i, row, state, room, &days, colors)
+                                    .aria_position_in_set(i + 1)
+                                    .aria_size_of_set(count)
+                                    // The list keeps the focus, and this is what is read.
+                                    .when(browser.cursor() == Some(i), |line| {
+                                        line.aria_active_descendant()
+                                    })
+                                    .on_click(cx.listener(move |this, event, window, cx| {
+                                        this.clicked(i, event, window, cx);
+                                    }))
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(move |this, event, window, cx| {
+                                            this.clicked_right(i, event, window, cx);
+                                        }),
+                                    );
+                                let line = match into {
+                                    Some(folder) => line.on_drop(cx.listener(
+                                        move |this, _: &Rows, window, cx| {
+                                            this.dropped_into(&folder, window, cx);
+                                        },
+                                    )),
+                                    None => line,
+                                };
                                 Self::draggable(line, i, cx)
                             })
                             .collect()
@@ -1126,6 +1216,7 @@ impl Shell {
                 .id(label)
                 .role(Role::MenuItem)
                 .aria_label(label)
+                .when(!keys.is_empty(), |line| line.aria_keyshortcuts(keys))
                 .track_focus(next())
                 .flex()
                 .justify_between()
@@ -1169,9 +1260,14 @@ impl Shell {
             }));
         let can_change = self.can_change();
         let selected = self.browser.as_ref().map_or(0, Browser::selected);
+        let only = self.browser.as_ref().and_then(Browser::only);
+        let is_file = only.is_some_and(|row| row.kind == Kind::File);
         let hint = || scroll_hint(self.menu_scroll.clone(), true, colors);
         let changes = |menu: Stateful<Div>| {
-            menu.when(can_change && selected == 1, |menu| {
+            menu.when(can_change, |menu| {
+                menu.child(item("New Folder…", "", Box::new(NewFolder)))
+            })
+            .when(can_change && selected == 1, |menu| {
                 menu.child(item("Rename…", "F2", Box::new(RenameSelected)))
             })
             .when(can_change && selected > 0, |menu| {
@@ -1186,8 +1282,12 @@ impl Shell {
                 })
                 .child(item("Extract", keys("⌘E", "Ctrl+E"), Box::new(Extract)))
                 .child(item("Copy", keys("⌘C", "Ctrl+C"), Box::new(Copy)))
+                .when(is_file, |menu| {
+                    menu.child(item("Show Checksum", "", Box::new(ShowChecksum)))
+                })
                 .when(can_change, |menu| {
-                    menu.child(item("Paste", keys("⌘V", "Ctrl+V"), Box::new(Paste)))
+                    menu.child(item("Cut", keys("⌘X", "Ctrl+X"), Box::new(Cut)))
+                        .child(item("Paste", keys("⌘V", "Ctrl+V"), Box::new(Paste)))
                 });
             let menu = anchored()
                 .position(position)
@@ -1200,6 +1300,10 @@ impl Shell {
             return Some(deferred(menu).into_any_element());
         }
         let is_open = self.browser.is_some();
+        let has_old_names = self
+            .browser
+            .as_ref()
+            .is_some_and(|b| b.archive.names.is_some());
         let can_mix = cx.can_select_mixed_files_and_dirs();
         let line = || {
             next();
@@ -1248,6 +1352,11 @@ impl Shell {
                     keys("⌘T", "Ctrl+T"),
                     Box::new(TestArchive),
                 ))
+                .child(item("Show Checksum", "", Box::new(ShowChecksum)))
+                .child(item("Convert…", "", Box::new(Convert)))
+                .when(has_old_names, |menu| {
+                    menu.child(item("Read File Names As…", "", Box::new(ReadNamesAs)))
+                })
                 .when(settings::get(cx).has_passwords, |menu| {
                     menu.child(item("Forget Saved Password", "", Box::new(ForgetPassword)))
                 })
@@ -1675,10 +1784,19 @@ impl Days {
     }
 }
 
+#[derive(Clone, Copy)]
+struct State {
+    is_selected: bool,
+    /// Pasting would move it.
+    is_cut: bool,
+    /// Whether dragged items can be dropped on it.
+    is_target: bool,
+}
+
 fn line(
     index: usize,
     row: &Row,
-    selected: bool,
+    state: State,
     room: Room,
     days: &Days,
     colors: Colors,
@@ -1693,16 +1811,23 @@ fn line(
     let name = printable(row.name());
     let place = printable(row.place()).replace('/', " › ");
     let size = printable_size(row.size);
+    let modified = modified.map(|time| days.describe(time));
     div()
         .id(index)
         .group("row")
         .role(Role::ListBoxOption)
-        .aria_label(if place.is_empty() {
-            format!("{name}, {spoken}, {size}")
-        } else {
-            format!("{name} in {place}, {spoken}, {size}")
+        .aria_label(format!(
+            "{name}{}, {spoken}, {size}{}",
+            match place.is_empty() {
+                true => String::new(),
+                false => format!(" in {place}"),
+            },
+            if state.is_cut { ", cut" } else { "" },
+        ))
+        .when_some(modified.clone(), |line, modified| {
+            line.aria_description(format!("Modified {modified}"))
         })
-        .aria_selected(selected)
+        .aria_selected(state.is_selected)
         .w_full()
         .h(px(ROW))
         .px(px(EDGE))
@@ -1715,7 +1840,11 @@ fn line(
                 .pl(px(8.0))
                 .pr(px(2.0))
                 .rounded(px(CORNER))
-                .map(|line| match selected {
+                .when(state.is_cut, |line| line.opacity(0.5))
+                .when(state.is_target, |line| {
+                    line.group_drag_over::<Rows>("row", move |style| style.bg(colors.selected))
+                })
+                .map(|line| match state.is_selected {
                     true => line.bg(colors.selected),
                     false => {
                         line.group_hover("row", move |style| style.bg(colors.control.opacity(0.5)))
@@ -1748,7 +1877,6 @@ fn line(
                 })
                 .child(cell(SIZE_WIDTH, size, colors))
                 .when(room.time, |line| {
-                    let modified = modified.map(|time| days.describe(time));
                     line.child(cell(TIME_WIDTH, modified.unwrap_or_default(), colors))
                 }),
         )
@@ -1839,16 +1967,6 @@ fn format_name(format: Format) -> &'static str {
     }
 }
 
-/// Text that a screen reader can read.
-pub fn words(id: impl Into<gpui::ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
-    let text = text.into();
-    div()
-        .id(id)
-        .role(Role::Label)
-        .aria_label(text.clone())
-        .child(text)
-}
-
 pub fn finished(extracted: Extracted) -> Finished {
     Finished {
         what: format!("Extracted “{}”", file_name(&extracted.path)),
@@ -1874,13 +1992,13 @@ pub fn made(created: Created) -> Finished {
     }
 }
 
-fn options(settings: &Settings, password: Option<Password>) -> Options {
+pub fn options(settings: &Settings, password: Option<Password>) -> Options {
     Options {
         format: settings.format,
         level: settings.level,
         hide_names: settings.hide_names && password.is_some(),
         password,
-        skip_junk: settings.skip_junk,
+        leave_out: settings.left_out(),
         if_exists: IfExists::Number,
         split: settings.split,
     }

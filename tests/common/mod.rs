@@ -229,6 +229,7 @@ pub struct Raw {
     pub crc: Option<u32>,
     pub size: Option<u32>,
     pub offset: Option<u32>,
+    pub extra: Vec<u8>,
 }
 
 impl Raw {
@@ -243,6 +244,7 @@ impl Raw {
             crc: None,
             size: None,
             offset: None,
+            extra: Vec::new(),
         }
     }
 
@@ -274,10 +276,11 @@ pub fn raw_zip(entries: &[Raw]) -> Vec<u8> {
         common.extend((e.data.len() as u32).to_le_bytes());
         common.extend(e.size.unwrap_or(e.data.len() as u32).to_le_bytes());
         common.extend((e.name.len() as u16).to_le_bytes());
-        common.extend(0u16.to_le_bytes());
+        common.extend((e.extra.len() as u16).to_le_bytes());
         out.extend(b"PK\x03\x04");
         out.extend(&common);
         out.extend(&e.name);
+        out.extend(&e.extra);
         out.extend(&e.data);
         directory.extend(b"PK\x01\x02");
         directory.extend([20, e.system]);
@@ -286,6 +289,7 @@ pub fn raw_zip(entries: &[Raw]) -> Vec<u8> {
         directory.extend(e.attributes.to_le_bytes());
         directory.extend(offset.to_le_bytes());
         directory.extend(&e.name);
+        directory.extend(&e.extra);
     }
     let start = out.len() as u32;
     out.extend(&directory);

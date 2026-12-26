@@ -106,17 +106,9 @@ impl Edits {
 
     /// The archive was changed, and is this one now.
     fn follow(&mut self, change: &Change, archive: &Archive) {
-        if let Change::Rename { path, name } = change {
-            let new = match path.rsplit_once('/') {
-                Some((folder, _)) => format!("{folder}/{name}"),
-                None => name.clone(),
-            };
-            for edit in &mut self.all {
-                match edit.path.strip_prefix(path.as_str()) {
-                    Some("") => edit.path = new.clone(),
-                    Some(rest) if rest.starts_with('/') => edit.path = format!("{new}{rest}"),
-                    _ => {}
-                }
+        for edit in &mut self.all {
+            if let Some(new) = change.new_path(&edit.path) {
+                edit.path = new;
             }
         }
         let is_there = |edit: &mut Edit| {

@@ -109,6 +109,7 @@ place is always there, as a transparent border, so nothing moves.
 | Window buttons | At the end of the bar, over everything, also over a sheet. Windows: 46 wide and as high as the bar, the system's own signs, `hover`, and `danger` for closing. Linux: 24 px circles in `control`, 36 apart, in the order the desktop says. In a window that isn't in front they are `quiet`. |
 | Edge of a Linux window | Corner 12, a `line`, shadow `lg`. The 12 px around it resize the window. None where the window touches the edge of the screen. |
 | Row | 34 high: 1 px space, 32 of highlight, corner 8. Tile 24 with a 16 icon, 8 px, name, then columns in `SMALL` and `quiet`. Numbers and dates are aligned right. |
+| Dragging in the list | Where it can be dropped is filled with `selected`. What was cut stays in its place at 50% until it is pasted. |
 | Sheet | 460 wide, corner 12, 20 px inside, 16 px between title, content and buttons. Labels stand above fields with 4 px. Rows are 16 px apart. |
 | Menu | 280 wide, 4 px inside, items 28 with the shortcut at the right in `quiet`. A line between groups. "…" when more is asked. |
 | Message | A card at the bottom: status icon 20, what happened, one button, close. It doesn't cover anything and stays until it is closed. |
@@ -156,7 +157,12 @@ Hover and focus change at once.
 - Text has a contrast of at least 4.5, and rings, field edges and status icons at least 3, on every
   surface and in both looks. `everything_can_be_seen` in look.rs tests it.
 - Color never says something alone. There is always a word or an icon too.
-- Everything works with the keyboard. Tab stays inside a sheet or menu, and Escape closes it.
+- Everything works with the keyboard. Tab stays inside a sheet or menu, and Escape closes it. What can be
+  dragged can also be cut and pasted, or has a button.
+- Every text that is shown is in the tree for screen readers. On Windows and Linux, the name of a plain
+  text is its value, not its label.
+- A list or a row of choices keeps the focus, and the item in it that is on is the active descendant.
+- Messages and errors are live: they are read when they appear, errors at once.
 - Everything works in the smallest window. Columns go first, then labels; the main button never.
 
 ## Icons

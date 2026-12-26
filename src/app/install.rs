@@ -97,10 +97,16 @@ mod system {
             "-mountpoint",
         ];
         let words = words.map(OsStr::new);
-        ask(
-            "/usr/bin/hdiutil",
-            &[&words[..], &[mount.as_os_str(), download.as_os_str()]].concat(),
-        )?;
+        let words = [&words[..], &[mount.as_os_str(), download.as_os_str()]].concat();
+        // The system is sometimes busy with another disk image for a moment.
+        let mut tries = 1;
+        while let Err(error) = ask("/usr/bin/hdiutil", &words) {
+            if tries == 5 || !error.contains("temporarily unavailable") {
+                return Err(error);
+            }
+            tries += 1;
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
         let app = mount.join("boomzip.app");
         let copied = ask("/usr/bin/ditto", &[app.as_os_str(), new.as_os_str()]);
         let words = ["detach", "-force"].map(OsStr::new);

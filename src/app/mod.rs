@@ -1,5 +1,6 @@
 //! The window, drawn with GPUI.
 
+mod ahead;
 mod browser;
 mod change;
 mod clipboard;
@@ -33,6 +34,7 @@ mod services;
 mod settings;
 mod settings_window;
 mod sheet;
+mod spoken;
 #[cfg(all(test, feature = "app-tests"))]
 mod tests;
 mod trash;
@@ -75,9 +77,13 @@ actions!(
         ToggleTrash,
         AddFiles,
         AddFolder,
+        NewFolder,
         RenameSelected,
         DeleteSelected,
         TestArchive,
+        ShowChecksum,
+        Convert,
+        ReadNamesAs,
         ForgetPassword,
         NextControl,
         PreviousControl,
@@ -226,6 +232,7 @@ fn set_up(cx: &mut App) {
         KeyBinding::new("tab", NextControl, None),
         KeyBinding::new("shift-tab", PreviousControl, None),
         KeyBinding::new(command!("c"), field::Copy, Some("List")),
+        KeyBinding::new(command!("x"), field::Cut, Some("List")),
         KeyBinding::new(command!("v"), field::Paste, None),
         KeyBinding::new(command!("up"), LeaveFolder, None),
         KeyBinding::new("up", PreviousControl, Some("Menu")),
@@ -293,6 +300,9 @@ fn set_menus(cx: &mut App) {
             MenuItem::action("Extract", Extract),
             MenuItem::action("Extract To…", ExtractTo),
             MenuItem::action("Test Archive", TestArchive),
+            MenuItem::action("Show Checksum", ShowChecksum),
+            MenuItem::action("Convert…", Convert),
+            MenuItem::action("Read File Names As…", ReadNamesAs),
             MenuItem::action("Forget Saved Password", ForgetPassword),
             MenuItem::action("Move Archive to Trash After Extracting", ToggleTrash)
                 .checked(settings::get(cx).trash),
@@ -307,6 +317,7 @@ fn set_menus(cx: &mut App) {
             MenuItem::action("Select All", SelectAll),
             MenuItem::separator(),
             MenuItem::action("Add Files…", AddFiles),
+            MenuItem::action("New Folder…", NewFolder),
             MenuItem::action("Rename…", RenameSelected),
             MenuItem::action("Delete…", DeleteSelected),
             MenuItem::separator(),

@@ -38,7 +38,11 @@ macOS then sometimes refuses to run it. Build once with `--no-run` and start the
 `BOOMZIP_PICTURE=a.png BOOMZIP_OPEN=a.zip BOOMZIP_KEYS="down cmd-e" cargo test --features app-tests picture -- --ignored`
 draws the window into a file, without a screen (macOS). `BOOMZIP_LOOK=dark`, `BOOMZIP_SIZE=500x380` and
 `BOOMZIP_RECENT=a.zip:b.7z` choose the rest. Among the keys, `menu`, `hover:X,Y`, `click:X,Y`, `right:ROW`, `compress:PATHS`, `update:PATH`, `ask`, `new:0.3.0` (the messages about updates) and `fail:Some_text` show those.
+`names`, `convert`, `checksum` and `folder` open those sheets.
 `BOOMZIP_KEYS=settings1`, `settings2` or `settings3` (with TAR) draws a page of the settings instead, and `BOOMZIP_LIKE=windows` or `linux` the title bar of those systems.
+
+In the window, text goes through `spoken::words`, so that screen readers get it, and messages also through `announced`. Each
+test that calls `spoken` checks that everything in the window has a name.
 
 Colors, sizes and controls follow [docs/design.md](docs/design.md), which boomshot shares. Tests check the contrast and the sizes.
 
@@ -56,7 +60,8 @@ Colors, sizes and controls follow [docs/design.md](docs/design.md), which boomsh
 | `src/name.rs` | decoding names and making them safe |
 | `src/create.rs` | lists what goes in; `make_zip.rs`, `make_tar.rs` and `make_seven.rs` write it |
 | `src/zip_writer.rs` | the ZIP container |
-| `src/edit.rs` | adds, deletes, renames and updates in ZIP files by copying everything else byte for byte; `edit_tar.rs` and `edit_seven.rs` do the same for the others |
+| `src/convert.rs` | converts archives, and finds checksums |
+| `src/edit.rs` | adds, deletes, renames, moves and updates in ZIP files by copying everything else byte for byte; `edit_tar.rs` and `edit_seven.rs` do the same for the others |
 | `src/attributes.rs` | tags, comments and other attributes, and which of them may go in or out |
 | `src/split.rs` | cuts a finished archive into parts |
 | `src/packing.rs`, `src/deflate.rs`, `src/lock.rs` | compression, and encryption for ZIP |
@@ -67,6 +72,8 @@ Colors, sizes and controls follow [docs/design.md](docs/design.md), which boomsh
 | `src/app/jobs.rs` | everything that takes time: the queue, progress, results and errors |
 | `src/app/updates.rs`, `src/app/install.rs` | what the windows show about updates, and putting one in place |
 | `src/app/files.rs`, `src/app/copies.rs` | opening, previewing and dragging out, through private temporary copies |
+| `src/app/ahead.rs` | reads the files next to a preview ahead of time, in solid archives |
+| `src/app/spoken.rs` | what screen readers get, beyond what GPUI has methods for |
 | `src/app/edits.rs` | notices that an opened file was changed in another app, and asks before the archive is left |
 | `src/app/drag.rs`, `src/app/drag_x11.rs`, `src/app/drag_wayland.rs` | dragging out where GPUI can't, or not well enough; on X11 also which files are dragged in |
 | `src/app/drag_picture.rs` | the label at the pointer outside the window, on Linux |

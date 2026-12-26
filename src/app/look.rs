@@ -3,9 +3,9 @@
 use std::borrow::Cow;
 
 use gpui::{
-    AssetSource, Background, Context, Div, ElementId, FontWeight, Hsla, KeyDownEvent, Role,
-    SharedString, Stateful, Svg, Toggled, Window, WindowAppearance, div, linear_color_stop,
-    linear_gradient, prelude::*, px, rgb, svg,
+    App, AssetSource, Background, Context, Div, ElementId, FocusHandle, FontWeight, Hsla,
+    KeyDownEvent, Role, SharedString, Stateful, Svg, Toggled, Window, WindowAppearance, div,
+    linear_color_stop, linear_gradient, prelude::*, px, rgb, svg,
 };
 
 use boomzip::Kind;
@@ -272,6 +272,9 @@ pub fn icon_button(
         .id(id)
         .role(Role::Button)
         .aria_label(label)
+        .when_some(keys.filter(|keys| !keys.is_empty()), |button, keys| {
+            button.aria_keyshortcuts(keys)
+        })
         .when_some(keys, |button, keys| {
             button.tooltip(move |_, cx| cx.new(|_| Tip(shown.clone(), keys)).into())
         })
@@ -324,17 +327,18 @@ pub fn choices<V: 'static, T: Copy + PartialEq + 'static, const N: usize>(
     chosen: T,
     choose: fn(&mut V, T, &mut Context<V>),
     colors: Colors,
+    window: &mut Window,
     cx: &mut Context<V>,
 ) -> Stateful<Div> {
+    let focus = group_focus(label, window, cx);
+    let has_focus = focus.is_focused(window);
     let at = all.iter().position(|(value, _)| *value == chosen);
     let at = at.unwrap_or(0);
     div()
         .id(label)
         .role(Role::RadioGroup)
-        // The group has the focus, so it also says what is chosen.
-        .aria_label(format!("{label}: {}", all[at].1))
-        .focusable()
-        .tab_stop(true)
+        .aria_label(label)
+        .track_focus(&focus)
         .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
             let to = match event.keystroke.key.as_str() {
                 "left" | "up" => (at + N - 1) % N,
@@ -359,6 +363,8 @@ pub fn choices<V: 'static, T: Copy + PartialEq + 'static, const N: usize>(
                 .role(Role::RadioButton)
                 .aria_label(name)
                 .aria_toggled(Toggled::from(on))
+                // The group has the focus, and this is what is read.
+                .when(on && has_focus, |choice| choice.aria_active_descendant())
                 .aria_position_in_set(i + 1)
                 .aria_size_of_set(N)
                 .flex()
@@ -383,6 +389,14 @@ pub fn choices<V: 'static, T: Copy + PartialEq + 'static, const N: usize>(
                     choose(this, value, cx);
                 }))
         }))
+}
+
+/// Stays the same as long as the group is shown.
+pub fn group_focus(id: &'static str, window: &mut Window, cx: &mut App) -> FocusHandle {
+    let kept = window.use_keyed_state(SharedString::from(format!("focus {id}")), cx, |_, cx| {
+        cx.focus_handle().tab_stop(true)
+    });
+    kept.read(cx).clone()
 }
 
 /// For a button whose words change with a click. GPUI may show those from before it otherwise.

@@ -185,7 +185,7 @@ fn attributes_survive() {
                 inputs: vec![new],
                 folder: "u".into(),
                 level: boomzip::Level::Normal,
-                skip_junk: false,
+                leave_out: Default::default(),
             },
         ];
         for change in changes {

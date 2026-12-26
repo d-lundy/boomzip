@@ -9,6 +9,7 @@ use gpui::{
 };
 use tempfile::{TempDir, tempdir};
 
+use super::browser::Pick;
 use super::jobs::State;
 use super::preview::Content;
 use super::sheet::Sheet;
@@ -142,13 +143,65 @@ fn drop_files(shell: &Entity<Shell>, paths: &[PathBuf], cx: &mut VisualTestConte
     wait(shell, cx);
 }
 
-/// Everything a screen reader can find.
+/// Everything a screen reader can find. Also checks that it can make sense of it.
 fn spoken(cx: &mut VisualTestContext) -> String {
+    let all = tree(cx);
+    let nodes: serde_json::Value = serde_json::from_str(&all).unwrap();
+    for (id, node) in nodes["nodes"].as_object().unwrap() {
+        let about = &node["aria"];
+        let says = |what: &str| about[what].as_str().is_some_and(|text| !text.is_empty());
+        let can = |what: &str| {
+            let actions = about["on_action"].as_array();
+            actions.is_some_and(|actions| actions.iter().any(|action| action == what))
+        };
+        match about["role"].as_str().unwrap() {
+            // Windows and Linux take the name of a label from its value.
+            "Label" => assert!(says("value"), "says nothing: {node}"),
+            _ if can("Click") || can("Focus") => assert!(says("label"), "no name: {node}"),
+            _ => {}
+        }
+        if nodes["gpui_focus"] == id.as_str() {
+            assert!(says("label"), "has the focus, but no name: {node}");
+        }
+    }
+    all
+}
+
+fn tree(cx: &mut VisualTestContext) -> String {
     cx.simulate_accessibility_activation();
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     cx.update(|window, _| window.debug_a11y_tree_json())
         .unwrap()
+}
+
+/// What is on in each group of choices, the last in the alphabet first.
+fn chosen(cx: &mut VisualTestContext) -> Vec<String> {
+    let all: serde_json::Value = serde_json::from_str(&spoken(cx)).unwrap();
+    let nodes = all["nodes"].as_object().unwrap();
+    let mut groups: Vec<_> = nodes
+        .values()
+        .filter(|node| node["aria"]["role"] == "RadioGroup")
+        .filter_map(|group| {
+            let choices = group["children"].as_array()?;
+            let about = |id: &serde_json::Value| &nodes[id.as_str().unwrap()]["aria"];
+            let on = choices.iter().map(about).find(|c| c["toggled"] == "True")?;
+            Some((&group["aria"]["label"], on["label"].as_str()?.to_owned()))
+        })
+        .collect();
+    groups.sort_by_key(|(name, _)| std::cmp::Reverse(name.as_str()));
+    groups.into_iter().map(|(_, on)| on).collect()
+}
+
+/// What a screen reader reads after a key was pressed.
+fn read_out(cx: &mut VisualTestContext) -> String {
+    let all: serde_json::Value = serde_json::from_str(&spoken(cx)).unwrap();
+    let at = match &all["active_descendant_focus"] {
+        serde_json::Value::Null => &all["gpui_focus"],
+        at => at,
+    };
+    let node = &all["nodes"][at.as_str().unwrap_or("nothing has the focus")]["aria"];
+    node["label"].as_str().unwrap_or_default().to_owned()
 }
 
 #[gpui::test]
@@ -291,7 +344,7 @@ fn problems_are_shown_and_can_be_dismissed(cx: &mut TestAppContext) {
     open(&shell, test.path("bad.zip"), cx);
     assert!(state(&shell, cx).starts_with("failed This is not an archive"));
     let spoken = spoken(cx);
-    assert!(spoken.contains("\"Alert\"") && spoken.contains("This is not an archive"));
+    assert!(spoken.contains("This is not an archive"));
     keys(cx, "escape");
     assert_eq!(state(&shell, cx), "idle");
     open(&shell, test.path("s.zip"), cx);
@@ -397,7 +450,7 @@ fn the_windows_own_menu(cx: &mut TestAppContext) {
     assert!(spoken(cx).contains("Extract To…, ") || spoken(cx).contains("Select All"));
     keys(cx, "escape");
     assert!(!spoken(cx).contains("Select All"), "Escape closes it");
-    // With the mouse. The seventh item is "Select All", below one line.
+    // With the mouse. The tenth item is "Select All", below one line.
     // On Windows, the window's own buttons come after it.
     let taken = cx.update(|window, cx| super::frame::all_taken(window, cx));
     let at = point(px(614.0) - taken, px(BAR / 2.0));
@@ -405,7 +458,7 @@ fn the_windows_own_menu(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let top = BAR - 6.0 + 5.0 + 9.0;
     cx.simulate_click(
-        point(px(500.0), px(top + MENU_ROW * 6.5)),
+        point(px(500.0), px(top + MENU_ROW * 9.5)),
         Default::default(),
     );
     cx.run_until_parked();
@@ -536,6 +589,8 @@ fn compress_options_are_used_and_remembered(cx: &mut TestAppContext) {
     // Past the sizes of parts.
     keys(cx, "tab tab");
     press_return(cx);
+    keys(cx, "tab");
+    cx.simulate_input("B.*, x");
     keys(cx, "tab tab");
     press_return(cx);
     wait(&shell, cx);
@@ -548,6 +603,8 @@ fn compress_options_are_used_and_remembered(cx: &mut TestAppContext) {
     assert!(opened(None).is_err(), "names are hidden");
     let entries = opened(Some("pa ss")).unwrap().entries;
     assert!(entries.iter().all(|e| !e.path.contains("node_modules")));
+    assert!(entries.iter().any(|e| e.path == "s/a.txt"));
+    assert!(entries.iter().all(|e| e.path != "s/b.txt"));
 
     drop_files(&shell, &[test.path("s")], cx);
     shell.read_with(cx, |shell, cx| {
@@ -563,6 +620,7 @@ fn compress_options_are_used_and_remembered(cx: &mut TestAppContext) {
         assert_eq!(settings.format, MakeFormat::SevenZip);
         assert_eq!(settings.level, Level::Best);
         assert!(settings.hide_names && settings.skip_junk);
+        assert_eq!(settings.leave_out, "B.*, x");
         assert!(more, "what is on can be seen");
         assert_eq!(field.read(cx).text(), "", "a password is not remembered");
     });
@@ -816,7 +874,7 @@ fn open_elsewhere(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> PathBuf 
     let browser = |shell: &mut Shell, _: &mut gpui::Context<Shell>| {
         let browser = shell.browser.as_mut().unwrap();
         let row = browser.rows.iter().position(|row| row.name() == "a.txt");
-        browser.pick(row.unwrap(), super::browser::Pick::Only);
+        browser.pick(row.unwrap(), Pick::Only);
     };
     shell.update(cx, browser);
     shell.update_in(cx, |shell, window, cx| shell.open_selected(window, cx));
@@ -1015,8 +1073,9 @@ fn the_settings_window(cx: &mut TestAppContext) {
     assert!(!now.contains("Compress TAR with"));
     cx.update(|_, cx| settings::change(cx, |s| s.format = MakeFormat::TarBz2));
     shown.update(cx, |_, cx| cx.notify());
-    let now = spoken(cx);
-    assert!(now.contains("Format: TAR") && now.contains("Compress TAR with: BZ2"));
+    // Format, Compression and Compress TAR with.
+    assert_eq!(chosen(cx)[0], "TAR");
+    assert_eq!(chosen(cx)[2], "BZ2");
     keys(cx, "cmd-w");
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 1, "only the archive is left");
@@ -1229,6 +1288,150 @@ fn dragging_a_row_with_the_mouse(cx: &mut TestAppContext) {
     assert_eq!(files.len(), 1);
     assert_eq!(name(&files[0]), "a.txt");
     assert!(super::files::copies().was_dragged(&files[0]));
+}
+
+#[gpui::test]
+fn moving_items(cx: &mut TestAppContext) {
+    let test = Test::new();
+    let (shell, cx) = window(cx);
+    let zip = test.path("s.zip");
+    open(&shell, zip.clone(), cx);
+    let left = gpui::MouseButton::Left;
+    let center = |row: f32| point(px(200.0), px(BAR + HEAD + ROW * (row + 0.5)));
+    let drag = |from: gpui::Point<gpui::Pixels>,
+                to: gpui::Point<gpui::Pixels>,
+                cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(from, left, Default::default());
+        for at in [from + point(px(4.0), px(4.0)), to, to] {
+            cx.simulate_mouse_move(at, left, Default::default());
+        }
+        cx.simulate_mouse_up(to, left, Default::default());
+        wait(&shell, cx);
+    };
+    // Onto a file, or onto itself.
+    let before = fs::read(&zip).unwrap();
+    drag(center(1.0), center(2.0), cx);
+    drag(center(0.0), center(0.0) + point(px(40.0), px(0.0)), cx);
+    assert_eq!(fs::read(&zip).unwrap(), before);
+    assert_eq!(rows(&shell, cx), INSIDE);
+
+    drag(center(1.0), center(0.0), cx);
+    assert_eq!(rows(&shell, cx), ["in", "b.txt"]);
+    assert_eq!(read(&zip, "s/in/a.txt"), b"a.txt");
+
+    // Back out over the way to the folder. A narrow window only shows the end of it, and on Windows
+    // the system's buttons take some of the width.
+    cx.simulate_resize(size(px(900.0), px(440.0)));
+    keys(cx, "home up enter");
+    assert_eq!(rows(&shell, cx), ["a.txt", "c.txt"]);
+    let crumb = cx.debug_bounds("crumb-1").unwrap().center();
+    drag(center(0.0), crumb, cx);
+    assert_eq!(rows(&shell, cx), ["c.txt"]);
+    assert_eq!(read(&zip, "s/a.txt"), b"a.txt");
+
+    // The same with the keyboard.
+    keys(cx, "backspace");
+    assert_eq!(rows(&shell, cx), INSIDE);
+    let is_cut = |cx: &VisualTestContext| shell.read_with(cx, |s, _| s.is_cut("s/b.txt"));
+    let cut_b = |cx: &mut VisualTestContext| {
+        shell.update(cx, |s, _| s.browser.as_mut().unwrap().pick(2, Pick::Only));
+        keys(cx, "cmd-x");
+    };
+    cut_b(cx);
+    assert!(is_cut(cx));
+    // Where it is already.
+    keys(cx, "cmd-v");
+    assert!(!is_cut(cx));
+    cut_b(cx);
+    shell.update(cx, |s, _| s.browser.as_mut().unwrap().enter(0));
+    keys(cx, "cmd-v");
+    wait(&shell, cx);
+    assert_eq!(rows(&shell, cx), ["b.txt", "c.txt"]);
+
+    // Something else was copied since, so nothing moves.
+    keys(cx, "cmd-a cmd-x");
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("else".into()));
+    keys(cx, "cmd-up cmd-v");
+    wait(&shell, cx);
+    assert_eq!(rows(&shell, cx), ["in", "a.txt"]);
+}
+
+#[gpui::test]
+fn converting_an_archive(cx: &mut TestAppContext) {
+    let test = Test::new();
+    let (shell, cx) = window(cx);
+    // This is for files on the disk. An archive is converted as it is.
+    cx.update(|_, cx| {
+        settings::change(cx, |s| (s.skip_junk, s.leave_out) = (true, "*.txt".into()));
+    });
+    open(&shell, locked(&test, "locked.zip", false), cx);
+    cx.dispatch_action(super::Convert);
+    cx.run_until_parked();
+    let all = spoken(cx);
+    assert!(all.contains("Convert “locked.zip”"));
+    assert!(all.contains("Usually the smallest"), "not the kind it is");
+    assert!(!all.contains("Leave out"));
+    press_return(cx);
+    cx.run_until_parked();
+    wait(&shell, cx);
+    cx.simulate_input("pa ss");
+    press_return(cx);
+    wait(&shell, cx);
+    assert_eq!(state(&shell, cx), "done locked.7z");
+    let made = Archive::open(&test.path("locked.7z"), None, &Progress::new()).unwrap();
+    assert!(made.entries.iter().any(|e| e.path.ends_with(".txt")));
+    // Now the password is known.
+    cx.dispatch_action(super::Convert);
+    cx.run_until_parked();
+    assert!(spoken(cx).contains("The old password isn’t kept."));
+}
+
+#[gpui::test]
+fn checksums(cx: &mut TestAppContext) {
+    let test = Test::new();
+    let (shell, cx) = window(cx);
+    let zip = test.path("s.zip");
+    open(&shell, zip.clone(), cx);
+    shell.update(cx, |s, _| s.browser.as_mut().unwrap().pick(1, Pick::Only));
+    cx.dispatch_action(super::ShowChecksum);
+    wait(&shell, cx);
+    assert!(spoken(cx).contains("Checksum of “a.txt”"));
+    press_return(cx);
+    let copied = cx.read_from_clipboard().unwrap().text().unwrap();
+    let file = boomzip::checksum(&test.path("s").join("a.txt"), &Progress::new());
+    assert_eq!(copied, file.unwrap());
+
+    // Without a selected file, that of the archive.
+    shell.update(cx, |s, _| s.browser.as_mut().unwrap().pick(0, Pick::Only));
+    cx.dispatch_action(super::ShowChecksum);
+    wait(&shell, cx);
+    assert!(spoken(cx).contains("Checksum of “s.zip”"));
+    keys(cx, "shift-tab shift-tab cmd-v");
+    assert!(spoken(cx).contains("They are different."));
+    let own = boomzip::checksum(&zip, &Progress::new()).unwrap();
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(format!("{own}  s.zip")));
+    keys(cx, "cmd-a cmd-v");
+    assert!(spoken(cx).contains("They are the same."));
+}
+
+#[gpui::test]
+fn making_a_folder(cx: &mut TestAppContext) {
+    let test = Test::new();
+    let (shell, cx) = window(cx);
+    let zip = test.path("s.zip");
+    open(&shell, zip.clone(), cx);
+    cx.dispatch_action(super::NewFolder);
+    cx.run_until_parked();
+    assert!(spoken(cx).contains("New folder in “s”"));
+    keys(cx, "i n enter");
+    assert!(spoken(cx).contains("“in” already exists here."));
+    keys(cx, "2 enter");
+    wait(&shell, cx);
+    assert_eq!(rows(&shell, cx), ["in", "in2", "a.txt", "b.txt"]);
+    let only = shell.read_with(cx, |s, _| s.browser.as_ref().unwrap().only().cloned());
+    assert_eq!(only.unwrap().name(), "in2");
+    keys(cx, "enter");
+    assert!(rows(&shell, cx).is_empty());
 }
 
 /// On X11, GPUI may bring no files, or only the first ones.
@@ -1657,10 +1860,10 @@ fn a_right_click_opens_a_menu_for_the_item(cx: &mut TestAppContext) {
     keys(cx, "escape");
     assert!(!spoken(cx).contains("Rename…"));
 
-    // With the arrow keys: Open, Preview, Extract, Copy, Paste, Rename.
+    // With the arrow keys: Open, Preview, Extract, Copy, Checksum, Cut, Paste, New Folder, Rename.
     cx.simulate_mouse_down(position, gpui::MouseButton::Right, Default::default());
     cx.simulate_mouse_up(position, gpui::MouseButton::Right, Default::default());
-    keys(cx, "down down down down down down");
+    keys(cx, &["down"; 9].join(" "));
     press_return(cx);
     assert!(spoken(cx).contains("Rename “a.txt”"));
 }
@@ -1745,6 +1948,84 @@ fn the_path_leads_back(cx: &mut TestAppContext) {
     assert_eq!(rows(&shell, cx), ["s"]);
 }
 
+/// A ZIP file with these names, all empty files, and nothing that says how the names are written.
+fn old_zip(path: &Path, names: &[&[u8]]) {
+    let (mut out, mut directory) = (Vec::new(), Vec::new());
+    for name in names {
+        let offset = (out.len() as u32).to_le_bytes();
+        let mut common = vec![20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0];
+        common.extend([0; 12]);
+        common.extend((name.len() as u16).to_le_bytes());
+        common.extend([0, 0]);
+        out.extend([b"PK\x03\x04", &common[..], name].concat());
+        directory.extend([b"PK\x01\x02\x14\0", &common[..], &[0; 10], &offset, name].concat());
+    }
+    let count = (names.len() as u16).to_le_bytes();
+    let (start, length) = (out.len() as u32, directory.len() as u32);
+    out.extend(directory);
+    out.extend([b"PK\x05\x06\0\0\0\0", &count[..], &count].concat());
+    out.extend([&length.to_le_bytes()[..], &start.to_le_bytes(), &[0, 0]].concat());
+    fs::write(path, out).unwrap();
+}
+
+#[gpui::test]
+fn old_names_can_be_read_in_another_way(cx: &mut TestAppContext) {
+    let test = Test::new();
+    let zip = test.path("old.zip");
+    // “ŁódŹ”, which looks like “¥ódì” or so to anyone else.
+    old_zip(&zip, &[b"\x9d\xa2d\x8d.txt", b"plain.txt"]);
+    let (shell, cx) = window(cx);
+    open(&shell, test.path("s.zip"), cx);
+    shell.update_in(cx, |s, window, cx| s.ask_names(window, cx));
+    assert!(!sheet_is_open(&shell, cx), "nothing to ask");
+
+    open(&shell, zip, cx);
+    assert_eq!(rows(&shell, cx), ["plain.txt", "¥ódì.txt"]);
+    shell.update_in(cx, |s, window, cx| s.ask_names(window, cx));
+    cx.run_until_parked();
+    let said = spoken(cx);
+    assert!(said.contains("Central European (DOS), ŁódŹ.txt"), "{said}");
+    // From the button around to the choices, and down to the fourth.
+    keys(cx, "tab down down down");
+    assert_eq!(read_out(cx), "Central European (DOS), ŁódŹ.txt");
+    keys(cx, "tab tab");
+    press_return(cx);
+    wait(&shell, cx);
+    assert_eq!(rows(&shell, cx), ["plain.txt", "ŁódŹ.txt"]);
+}
+
+/// In a solid archive, the files next to the previewed one are read together.
+#[gpui::test]
+fn previews_come_ahead(cx: &mut TestAppContext) {
+    let test = Test::new();
+    let (shell, cx) = window(cx);
+    let options = Options {
+        format: MakeFormat::SevenZip,
+        ..Options::default()
+    };
+    let path = test.path("solid.7z");
+    create(&path, &[test.path("s")], &options, &Progress::new()).unwrap();
+    open(&shell, path, cx);
+    assert!(shell.read_with(cx, |s, _| s.browser.as_ref().unwrap().archive.is_solid()));
+    shell.update(cx, |s, _| s.browser.as_mut().unwrap().pick(1, Pick::Only));
+    keys(cx, "space");
+    wait(&shell, cx);
+    let copy = |cx: &VisualTestContext, path: &str| shell.read_with(cx, |s, _| s.files.copy(path));
+    let first = copy(cx, "s/a.txt").unwrap();
+    keys(cx, "down");
+    wait(&shell, cx);
+    let shown = shell.read_with(cx, |s, _| match &s.preview.as_ref().unwrap().shown {
+        Some(shown) => (shown.name.clone(), format!("{:?}", shown.content)),
+        None => panic!("nothing is shown"),
+    });
+    assert_eq!(shown.0, "b.txt");
+    assert!(shown.1.contains("b.txt"), "{shown:?}");
+    // Both came with one reading, into a folder that isn't that of the first.
+    let second = copy(cx, "s/b.txt").unwrap();
+    assert_ne!(first.parent(), second.parent());
+    assert!(second.with_file_name("a.txt").exists());
+}
+
 /// Draws the window without a screen, for looking at it. See `AGENTS.md`.
 #[cfg(target_os = "macos")]
 #[test]
@@ -1820,6 +2101,10 @@ fn picture() {
                 (_, Some(("compress", paths))) => {
                     shell.ask_how(std::env::split_paths(paths).collect(), window, cx)
                 }
+                ("names", _) => shell.ask_names(window, cx),
+                ("convert", _) => shell.ask_format(window, cx),
+                ("checksum", _) => shell.find_checksum(window, cx),
+                ("folder", _) => shell.ask_folder_name(window, cx),
                 ("ask", _) => super::updates::pretend(super::updates::Stage::Quiet, cx),
                 (_, Some(("new", version))) => {
                     let release = boomzip::update::Release::pretend(version).unwrap();
@@ -1911,21 +2196,72 @@ fn a_single_file_can_be_packed_alone(cx: &mut TestAppContext) {
     drop_files(&shell, &[test.path("s")], cx);
     assert!(!spoken(cx).contains("Single file"));
     set(cx, MakeFormat::Tar, &out);
-    let words = spoken(cx);
-    assert!(words.contains("Format: TAR") && words.contains("Compress with: None"));
+    assert_eq!(chosen(cx), ["TAR", "None"]);
     press_return(cx);
     wait(&shell, cx);
     assert!(out.join("s.tar").exists());
 
     drop_files(&shell, &[test.path("s/a.txt")], cx);
     assert!(spoken(cx).contains("Single file"));
-    assert!(spoken(cx).contains("Compress with: None"), "from last time");
+    assert_eq!(chosen(cx), ["TAR", "None"], "from last time");
     set(cx, MakeFormat::Xz, &out);
-    let words = spoken(cx);
-    assert!(words.contains("Format: Single file") && words.contains("Compress with: XZ"));
+    assert_eq!(chosen(cx), ["Single file", "XZ"]);
     press_return(cx);
     wait(&shell, cx);
     assert!(out.join("a.txt.xz").exists());
     // The next time it may be a folder.
     assert!(cx.update(|_, cx| settings::get(cx).format) == MakeFormat::Tar);
+}
+
+#[gpui::test]
+fn a_screen_reader_follows_the_keyboard(cx: &mut TestAppContext) {
+    let test = Test::new();
+    let (shell, cx) = window(cx);
+    open(&shell, test.path("s.zip"), cx);
+    keys(cx, "down");
+    assert!(read_out(cx).starts_with("in, folder"), "{}", read_out(cx));
+    keys(cx, "down");
+    assert!(read_out(cx).starts_with("a.txt, file, 5 "));
+    keys(cx, "cmd-x");
+    assert!(read_out(cx).ends_with(", cut"));
+
+    // The arrow keys change a choice, and what was chosen is read.
+    keys(cx, "escape escape");
+    drop_files(&shell, &[test.path("s/a.txt")], cx);
+    keys(cx, "escape");
+    shell.update_in(cx, |shell, window, cx| {
+        shell.ask_how(vec![test.path("s/a.txt")], window, cx);
+    });
+    cx.run_until_parked();
+    let is_choice = |all: &str| ["ZIP", "7z", "TAR", "Single file"].contains(&all);
+    let to_choice = (0..12).find(|_| {
+        keys(cx, "tab");
+        is_choice(&read_out(cx))
+    });
+    assert!(to_choice.is_some());
+    let before = read_out(cx);
+    keys(cx, "right");
+    assert!(is_choice(&read_out(cx)) && read_out(cx) != before);
+    // Everything else that Tab reaches has a name too.
+    for _ in 0..12 {
+        keys(cx, "tab");
+        assert!(!read_out(cx).is_empty());
+    }
+}
+
+#[gpui::test]
+fn a_screen_reader_gets_the_text_of_a_field(cx: &mut TestAppContext) {
+    let test = Test::new();
+    let (shell, cx) = window(cx);
+    open(&shell, test.path("s.zip"), cx);
+    keys(cx, "cmd-f");
+    cx.simulate_input("ab \u{1F469}\u{200D}\u{1F680}c");
+    let runs = |cx: &mut VisualTestContext| {
+        let all: serde_json::Value = serde_json::from_str(&spoken(cx)).unwrap();
+        let nodes = all["nodes"].as_object().unwrap().values();
+        let run = nodes.map(|node| &node["aria"]);
+        let run = run.clone().find(|node| node["role"] == "TextRun");
+        run.unwrap()["value"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(runs(cx), "ab \u{1F469}\u{200D}\u{1F680}c");
 }

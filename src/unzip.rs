@@ -15,7 +15,7 @@ use rawzip::{
     ZipLocator,
 };
 
-use crate::archive::{Archive, Entry, Kind, Place, Selection, place, reading};
+use crate::archive::{Archive, Entry, Kind, OldNames, Place, Selection, place, reading};
 use crate::attributes::{self, from_apple_double};
 use crate::error::At;
 use crate::extract::{NewFile, Output};
@@ -23,7 +23,7 @@ use crate::lock::{AesReader, OldReader, Opened, Password, Strength};
 use crate::packing::{in_kb, window_log};
 use crate::source::Shared;
 use crate::time::{LocalTime, from_local};
-use crate::{Error, Progress, Result, disk, name};
+use crate::{Error, Names, Progress, Result, disk, name};
 
 pub(crate) type Reader = ZipArchive<Shared>;
 
@@ -80,15 +80,40 @@ fn location(record: &ZipFileHeaderRecord) -> Location {
     location
 }
 
-pub(crate) fn open(
-    source: &Shared,
-    path: &Path,
-    progress: &Progress,
-) -> Result<(Reader, Vec<Entry>, Vec<Entry>)> {
+/// What is in a ZIP file.
+pub(crate) struct Contents {
+    pub reader: Reader,
+    pub entries: Vec<Entry>,
+    /// Finder's hidden items.
+    pub extras: Vec<Entry>,
+    pub names: Option<OldNames>,
+}
+
+pub(crate) fn open(source: &Shared, path: &Path, progress: &Progress) -> Result<Contents> {
     let mut buffer = vec![0; rawzip::MAX_CENTRAL_DIRECTORY_RECORD_SIZE.max(BUFFER)];
     let archive = ZipLocator::new()
         .locate_in_reader(source.clone(), &mut buffer, source.length())
         .map_err(|(_, e)| not_zip(path, e))?;
+
+    // How they are written shows best when all are known.
+    let mut old = Vec::new();
+    let mut records = archive.entries(&mut buffer);
+    while let Some(record) = records.next_entry().map_err(|e| unreadable(path, e))? {
+        progress.check()?;
+        let raw = record.file_path().as_bytes();
+        if is_old(
+            raw,
+            record.flags().is_utf8(),
+            own_name(raw, unicode_field(&record)),
+        ) {
+            old.push(raw.to_vec());
+        }
+    }
+    let names = (!old.is_empty()).then(|| {
+        let guess = || Names::guess(old.iter().map(Vec::as_slice));
+        OldNames::new(progress.names().unwrap_or_else(guess), &old)
+    });
+    let read_as = names.as_ref().map_or(Names::Dos, |names| names.read_as);
 
     let mut entries = Vec::new();
     let mut spans = Vec::new();
@@ -100,7 +125,9 @@ pub(crate) fn open(
             system == CreatorSystem::UNIX || system == CreatorSystem::MACOS,
             system == CreatorSystem::FAT || system == CreatorSystem::NTFS,
         );
-        let raw_name = decode_name(record.file_path().as_bytes(), dos);
+        let raw = record.file_path().as_bytes();
+        let own = own_name(raw, unicode_field(&record));
+        let raw_name = decode_name(raw, record.flags().is_utf8(), own, read_as, dos);
         let path = name::clean(&raw_name)?;
         let location = location(&record);
         spans.push((
@@ -145,7 +172,12 @@ pub(crate) fn open(
     let (extras, entries) = entries
         .into_iter()
         .partition(|e| is_finder_extra(&archive, e));
-    Ok((archive, entries, extras))
+    Ok(Contents {
+        reader: archive,
+        entries,
+        extras,
+        names,
+    })
 }
 
 /// Finder's copies of attributes that only macOS uses. They are never shown.
@@ -172,8 +204,43 @@ fn is_finder_extra(archive: &Reader, entry: &Entry) -> bool {
     read.is_ok() && start == name::APPLE_DOUBLE
 }
 
-pub(crate) fn decode_name(raw: &[u8], made_by_dos: bool) -> String {
-    let name = name::decode(raw);
+/// The field in which some tools repeat the name in UTF-8.
+fn unicode_field<'a>(record: &'a ZipFileHeaderRecord<'a>) -> Option<&'a [u8]> {
+    let mut fields = record.extra_fields();
+    let field = fields.find(|(id, _)| *id == ExtraFieldId::INFO_ZIP_UNICODE_PATH);
+    field.map(|(_, data)| data)
+}
+
+/// The name in such a field, unless another tool has changed the first one since.
+pub(crate) fn own_name<'a>(raw: &[u8], field: Option<&'a [u8]>) -> Option<&'a str> {
+    let (&[1, a, b, c, d], name) = field?.split_first_chunk()? else {
+        return None;
+    };
+    if raw.is_ascii() || u32::from_le_bytes([a, b, c, d]) != crc32fast::hash(raw) {
+        return None;
+    }
+    std::str::from_utf8(name)
+        .ok()
+        .filter(|name| !name.is_empty())
+}
+
+/// Whether nothing says how a name is written.
+fn is_old(raw: &[u8], is_utf8: bool, own: Option<&str>) -> bool {
+    !is_utf8 && own.is_none() && std::str::from_utf8(raw).is_err()
+}
+
+pub(crate) fn decode_name(
+    raw: &[u8],
+    is_utf8: bool,
+    own: Option<&str>,
+    old: Names,
+    made_by_dos: bool,
+) -> String {
+    let name = match own {
+        Some(name) => name.to_owned(),
+        None if is_old(raw, is_utf8, own) => old.decode(raw),
+        None => name::decode(raw),
+    };
     // Some old Windows tools separate folders with the wrong character.
     if made_by_dos && !name.contains('/') {
         return name.replace('\\', "/");

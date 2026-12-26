@@ -9,14 +9,14 @@ use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::archive::{Archive, Entry, Format, Kind};
-use crate::create::{Level, Options, Source as Input, collect};
+use crate::create::{LeaveOut, Level, Options, Source as Input, collect};
 use crate::error::At;
 use crate::source::Source;
 use crate::split::Parts;
 use crate::zip_writer::{ZipWriter, wide_extra};
 use crate::{
-    Error, Password, Progress, Result, attributes, disk, edit_seven, edit_tar, make_zip, name,
-    seven, split, unzip,
+    Error, Names, Password, Progress, Result, attributes, disk, edit_seven, edit_tar, make_zip,
+    name, seven, split, unzip,
 };
 
 pub enum Change {
@@ -27,12 +27,23 @@ pub enum Change {
         /// Only the last part of the path.
         name: String,
     },
+    Move {
+        /// Paths in the archive. What is inside another one goes with that.
+        paths: Vec<String>,
+        /// The folder in the archive, or empty for the top level.
+        folder: String,
+    },
+    NewFolder {
+        /// The folder it goes into, or empty for the top level.
+        folder: String,
+        name: String,
+    },
     Add {
         inputs: Vec<PathBuf>,
         /// The folder in the archive, or empty for the top level.
         folder: String,
         level: Level,
-        skip_junk: bool,
+        leave_out: LeaveOut,
     },
     /// Puts new contents in the place of old ones.
     Update {
@@ -40,6 +51,26 @@ pub enum Change {
         files: Vec<(String, PathBuf)>,
         level: Level,
     },
+}
+
+impl Change {
+    /// Where an item is after renaming or moving, if it goes with that.
+    pub fn new_path(&self, path: &str) -> Option<String> {
+        let (from, to) = match self {
+            Self::Rename { path: from, name } => (from, beside(from, name)),
+            Self::Move { paths, folder } => {
+                // The outermost one takes the others along.
+                let from = paths.iter().filter(|from| is_in(path, from));
+                let from = from.min_by_key(|from| from.len())?;
+                (
+                    from,
+                    within(folder, from.rsplit('/').next().unwrap_or(from)),
+                )
+            }
+            _ => return None,
+        };
+        is_in(path, from).then(|| format!("{to}{}", &path[from.len()..]))
+    }
 }
 
 /// What a change does to an item.
@@ -52,8 +83,8 @@ pub(crate) enum Fate {
 /// A change, for asking what it does to each path.
 pub(crate) struct Fates<'a> {
     deleted: &'a [String],
-    /// From where to where.
-    renamed: Option<(&'a str, String)>,
+    /// From where to where. None is inside another.
+    renamed: Vec<(String, String)>,
 }
 
 impl Fates<'_> {
@@ -61,7 +92,14 @@ impl Fates<'_> {
         if self.deleted.iter().any(|item| is_in(path, item)) {
             return Fate::Gone;
         }
-        let new = self.renamed.as_ref().filter(|(from, _)| is_in(path, from));
+        // Archives can have many items, and many can be moved. The folders of one are few.
+        let ends = path.match_indices('/').map(|(end, _)| end);
+        let new = ends.chain([path.len()]).find_map(|end| {
+            let at = self
+                .renamed
+                .binary_search_by(|(from, _)| (**from).cmp(&path[..end]));
+            at.ok().map(|at| &self.renamed[at])
+        });
         match new {
             Some((from, to)) => Fate::Renamed(format!("{to}{}", &path[from.len()..])),
             None => Fate::Stays,
@@ -181,7 +219,7 @@ impl Directory {
         let mut records = Vec::new();
         let mut rest = &bytes[..];
         while !rest.is_empty() {
-            let (record, length) = Record::parse(rest).ok_or_else(unusual)?;
+            let (record, length) = Record::parse(rest, archive.read_as()).ok_or_else(unusual)?;
             records.push(record);
             rest = &rest[length..];
         }
@@ -210,7 +248,7 @@ impl Directory {
 
 impl Record {
     /// Also returns the length.
-    fn parse(bytes: &[u8]) -> Option<(Self, usize)> {
+    fn parse(bytes: &[u8], old: Names) -> Option<(Self, usize)> {
         let head: [u8; CENTRAL] = bytes.get(..CENTRAL)?.try_into().ok()?;
         if !head.starts_with(b"PK\x01\x02") {
             return None;
@@ -232,6 +270,10 @@ impl Record {
             }
         }
         let made_by_dos = matches!(head[5], 0 | 10);
+        let own = fields(extra).find(|(id, _)| *id == NAME_FIELD);
+        let own = unzip::own_name(name, own.map(|(_, field)| &field[4..]));
+        let is_utf8 = u16_at(&head, 8) & UTF8 != 0;
+        let path = unzip::decode_name(name, is_utf8, own, old, made_by_dos);
         let record = Self {
             head,
             name: name.to_vec(),
@@ -241,7 +283,7 @@ impl Record {
             packed,
             offset,
             end: 0,
-            path: name::clean(&unzip::decode_name(name, made_by_dos)).ok()?,
+            path: name::clean(&path).ok()?,
         };
         Some((record, length))
     }
@@ -308,17 +350,28 @@ fn owner(path: &str) -> Option<String> {
     })
 }
 
-/// Where a path goes when `from` is renamed. `None` if it stays.
-fn moved(path: &str, from: &str, to: &str) -> Option<String> {
+/// Where a path goes. `None` if it stays.
+fn moved(path: &str, fates: &Fates) -> Option<String> {
     if let Some(owner) = owner(path) {
-        let new = moved(&owner, from, to)?;
+        let new = moved(&owner, fates)?;
         let has_mark = path.rsplit('/').next().is_some_and(|n| n.starts_with("._"));
         let (folder, name) = new.rsplit_once('/').map_or(("", &*new), |(f, n)| (f, n));
         let slash = if folder.is_empty() { "" } else { "/" };
         let mark = if has_mark { "._" } else { "" };
         return Some(format!("{FINDER_FOLDER}{folder}{slash}{mark}{name}"));
     }
-    is_in(path, from).then(|| format!("{to}{}", &path[from.len()..]))
+    match fates.of(path) {
+        Fate::Renamed(new) => Some(new),
+        _ => None,
+    }
+}
+
+/// The path of `name` in `folder`.
+fn within(folder: &str, name: &str) -> String {
+    match folder {
+        "" => name.to_owned(),
+        _ => format!("{folder}/{name}"),
+    }
 }
 
 /// The path of `name` in the same folder as `path`.
@@ -361,8 +414,97 @@ impl Archive {
         is_taken.then(|| format!("“{name}” already exists here."))
     }
 
+    /// Why a new folder can't have this name, if it can't.
+    pub fn folder_problem(&self, folder: &str, name: &str) -> Option<String> {
+        if let Some(problem) = name_problem(name) {
+            return Some(problem.into());
+        }
+        let new = within(folder, name);
+        let is_taken = self.entries.iter().any(|e| is_same_or_in(&e.path, &new));
+        is_taken.then(|| format!("“{name}” already exists here."))
+    }
+
+    /// Why these items can't go into this folder, if they can't. Nothing has to move if they are
+    /// there already.
+    pub fn move_problem(&self, paths: &[String], folder: &str) -> Option<String> {
+        self.moves(paths, folder).err()
+    }
+
+    /// From where to where, in order.
+    fn moves(
+        &self,
+        paths: &[String],
+        folder: &str,
+    ) -> std::result::Result<Vec<(String, String)>, String> {
+        let is_folder = |e: &Entry| match e.path == folder {
+            true => e.kind == Kind::Folder,
+            false => is_in(&e.path, folder),
+        };
+        if !folder.is_empty() && !self.entries.iter().any(is_folder) {
+            return Err("That folder is not in this archive any more.".into());
+        }
+        let all: HashSet<&str> = paths.iter().map(|path| &**path).collect();
+        let mut moves = Vec::new();
+        let mut taken = HashSet::new();
+        for path in &all {
+            let mut above = path.match_indices('/').map(|(end, _)| &path[..end]);
+            if above.any(|above| all.contains(above)) {
+                continue;
+            }
+            let (from, name) = path.rsplit_once('/').unwrap_or(("", path));
+            if from == folder {
+                continue;
+            }
+            if is_in(folder, path) {
+                return Err(format!("“{name}” can’t go into itself."));
+            }
+            if !taken.insert(name.to_lowercase()) {
+                return Err(format!("Two of these items are called “{name}”."));
+            }
+            moves.push(((*path).to_owned(), within(folder, name)));
+        }
+        // What stays in the folder keeps its name.
+        let there = self.entries.iter().filter_map(|e| match folder {
+            "" => Some(&*e.path),
+            _ => e.path.strip_prefix(folder)?.strip_prefix('/'),
+        });
+        let mut there = there.map(|path| path.split('/').next().unwrap_or(path));
+        if let Some(name) = there.find(|name| taken.contains(&name.to_lowercase())) {
+            return Err(format!("“{name}” already exists there."));
+        }
+        moves.sort_unstable();
+        Ok(moves)
+    }
+
+    /// What a change renames, after checking that it can.
+    fn renames(&self, change: &Change) -> Result<Vec<(String, String)>> {
+        let renames = match change {
+            Change::Rename { path, name } => match self.rename_problem(path, name) {
+                Some(problem) => return Err(Error::Unsupported(problem)),
+                None => vec![(path.clone(), beside(path, name))],
+            },
+            Change::Move { paths, folder } => {
+                let moves = self.moves(paths, folder).map_err(Error::Unsupported)?;
+                if moves.is_empty() {
+                    let reason = "these items are in that folder already";
+                    return Err(Error::Unsupported(reason.into()));
+                }
+                moves
+            }
+            _ => return Ok(Vec::new()),
+        };
+        let is_there = |path: &str| self.entries.iter().any(|e| is_in(&e.path, path));
+        match renames.iter().all(|(from, _)| is_there(from)) {
+            true => Ok(renames),
+            false => Err(Error::Changed),
+        }
+    }
+
     /// The same file as it is now, with the same password.
     pub fn reopen(&self, progress: &Progress) -> Result<Self> {
+        if let Some(names) = &self.names {
+            progress.read_names_as(names.read_as);
+        }
         Self::open(&self.path, self.password().as_ref(), progress)
     }
 
@@ -445,6 +587,7 @@ impl Archive {
             if self.is_roomy() {
                 quiet.allow_memory();
             }
+            quiet.read_names_as(self.read_as());
             let is_right = if self.source.items_end().is_some() {
                 let whole = Self::open(work, self.password().as_ref(), &quiet)?;
                 let made = Self::open(&parts[parts.len() - 1], None, &quiet)?;
@@ -476,14 +619,14 @@ impl Archive {
         let mut new = Vec::new();
         let mut fates = Fates {
             deleted: &[],
-            renamed: None,
+            renamed: self.renames(change)?,
         };
+        let blank;
         let mut options = Options {
             password: self.password(),
             hide_names: self.password().is_some() && seven::hides_names(&self.source),
             ..Options::default()
         };
-        let is_there = |path: &str| self.entries.iter().any(|e| is_in(&e.path, path));
         let updated: Vec<String>;
         match change {
             Change::Delete(paths) => fates.deleted = paths,
@@ -496,20 +639,16 @@ impl Archive {
                 updated = files.iter().map(|(path, _)| path.clone()).collect();
                 fates.deleted = &updated;
             }
-            Change::Rename { path, name } => {
-                if let Some(problem) = self.rename_problem(path, name) {
-                    return Err(Error::Unsupported(problem));
-                }
-                if !is_there(path) {
-                    return Err(Error::Changed);
-                }
-                fates.renamed = Some((path, beside(path, name)));
+            Change::Rename { .. } | Change::Move { .. } => {}
+            Change::NewFolder { folder, name } => {
+                blank = Blank::new()?;
+                new = self.new_folder(&blank, folder, name, progress)?;
             }
             Change::Add {
                 inputs,
                 folder,
                 level,
-                skip_junk,
+                leave_out,
             } => {
                 options.level = *level;
                 if !options.hide_names {
@@ -519,7 +658,7 @@ impl Archive {
                 new = collect(
                     inputs,
                     Some((&self.path, &me)),
-                    *skip_junk,
+                    leave_out,
                     progress,
                     &mut notes,
                 )?;
@@ -561,6 +700,7 @@ impl Archive {
         let mut new = Vec::new();
         let mut options = Options::default();
         let mut renamed = HashSet::new();
+        let blank;
         let remove = |directory: &mut Directory, paths: &[&String]| {
             directory.records.retain(|record| {
                 let owner = owner(&record.path);
@@ -577,13 +717,17 @@ impl Archive {
                 let paths: Vec<_> = files.iter().map(|(path, _)| path).collect();
                 remove(&mut directory, &paths);
             }
-            Change::Rename { path, name } => {
-                if let Some(problem) = self.rename_problem(path, name) {
-                    return Err(Error::Unsupported(problem));
-                }
-                let to = beside(path, name);
+            Change::NewFolder { folder, name } => {
+                blank = Blank::new()?;
+                new = self.new_folder(&blank, folder, name, progress)?;
+            }
+            Change::Rename { .. } | Change::Move { .. } => {
+                let fates = Fates {
+                    deleted: &[],
+                    renamed: self.renames(change)?,
+                };
                 for (i, record) in directory.records.iter_mut().enumerate() {
-                    if let Some(mut new) = moved(&record.path, path, &to) {
+                    if let Some(mut new) = moved(&record.path, &fates) {
                         if record.name.ends_with(b"/") {
                             new.push('/');
                         }
@@ -599,14 +743,14 @@ impl Archive {
                 inputs,
                 folder,
                 level,
-                skip_junk,
+                leave_out,
             } => {
                 options.level = *level;
                 options.password = self.checked_password(progress)?;
                 // Adding the archive to itself could go on forever.
                 let me = fs::metadata(&self.path).at(&self.path)?;
                 let me = Some((&*self.path, &me));
-                new = collect(inputs, me, *skip_junk, progress, &mut notes)?;
+                new = collect(inputs, me, leave_out, progress, &mut notes)?;
                 self.place_new(&mut new, folder);
             }
         }
@@ -741,7 +885,7 @@ impl Archive {
             if !there.all(is_file) || !fs::symlink_metadata(file).at(file)?.is_file() {
                 return Err(Error::Changed);
             }
-            for mut input in collect(&[file], None, false, progress, notes)? {
+            for mut input in collect(&[file], None, &LeaveOut::default(), progress, notes)? {
                 input.name = path.clone().into_bytes();
                 new.push(input);
             }
@@ -749,13 +893,32 @@ impl Archive {
         Ok(new)
     }
 
+    fn new_folder(
+        &self,
+        blank: &Blank,
+        folder: &str,
+        name: &str,
+        progress: &Progress,
+    ) -> Result<Vec<Input>> {
+        if let Some(problem) = self.folder_problem(folder, name) {
+            return Err(Error::Unsupported(problem));
+        }
+        let mut new = collect(
+            &[&blank.0],
+            None,
+            &LeaveOut::default(),
+            progress,
+            &mut Vec::new(),
+        )?;
+        for input in &mut new {
+            input.name = format!("{}/", within(folder, name)).into_bytes();
+        }
+        Ok(new)
+    }
+
     /// Puts new items into `folder`, with names that nothing there has.
     fn place_new(&self, new: &mut [Input], folder: &str) {
-        let folder = if folder.is_empty() {
-            String::new()
-        } else {
-            format!("{folder}/")
-        };
+        let folder = within(folder, "");
         let inside = |path: &str| {
             let rest = path.strip_prefix(&folder)?;
             Some(rest.split('/').next().unwrap_or(rest).to_lowercase())
@@ -826,6 +989,23 @@ impl Archive {
             unzip::test_one(&made, entry, progress)?;
         }
         Ok(())
+    }
+}
+
+/// An empty folder on the disk, which a new one in an archive gets its date and permissions from.
+struct Blank(PathBuf);
+
+impl Blank {
+    fn new() -> Result<Self> {
+        let path = disk::work_path(&std::env::temp_dir());
+        fs::create_dir(&path).at(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Blank {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
     }
 }
 

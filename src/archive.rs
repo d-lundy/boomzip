@@ -10,7 +10,7 @@ use crate::lock::Password;
 use crate::packing::{MOST_MEMORY, Packing, wants_too_much};
 use crate::source::{self, Shared, Source};
 use crate::{
-    Error, Progress, Result, cab, deb, edit_tar, iso, name, rar, rpm, seven, tarball, unzip,
+    Error, Names, Progress, Result, cab, deb, edit_tar, iso, name, rar, rpm, seven, tarball, unzip,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +105,33 @@ pub(crate) fn place<'a>(selection: Option<&Selection>, path: &'a str) -> Option<
     }
 }
 
+/// Names in a ZIP file that aren't UTF-8. Nothing says how they are written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OldNames {
+    pub read_as: Names,
+    /// A few of them, to show what another choice makes of them.
+    samples: Vec<Vec<u8>>,
+}
+
+impl OldNames {
+    pub(crate) fn new(read_as: Names, all: &[Vec<u8>]) -> Self {
+        let mut samples: Vec<Vec<u8>> = Vec::new();
+        for name in all {
+            let mut parts = name.split(|b| *b == b'/').filter(|part| !part.is_ascii());
+            let part = parts.next_back().unwrap_or_default();
+            if samples.len() < 3 && !samples.iter().any(|s| s == part) {
+                samples.push(part.to_vec());
+            }
+        }
+        Self { read_as, samples }
+    }
+
+    /// What a few names look like if they are read as `names`.
+    pub fn samples(&self, names: Names) -> Vec<String> {
+        self.samples.iter().map(|s| names.decode(s)).collect()
+    }
+}
+
 enum Reader {
     /// With Finder's hidden items.
     Zip(unzip::Reader, Vec<Entry>),
@@ -123,6 +150,8 @@ pub struct Archive {
     pub path: PathBuf,
     pub format: Format,
     pub entries: Vec<Entry>,
+    /// How its old names were read. `None` if it has none, or isn't a ZIP file.
+    pub names: Option<OldNames>,
     pub(crate) source: Shared,
     reader: Reader,
     password: Mutex<Option<Password>>,
@@ -184,13 +213,14 @@ impl Archive {
                     source = joined;
                 }
                 let shared = Arc::new(source);
-                let (zip, entries, extras) = unzip::open(&shared, path, progress)?;
+                let zip = unzip::open(&shared, path, progress)?;
                 return Ok(Self {
                     path: path.clone(),
                     format: Format::Zip,
-                    entries,
+                    entries: zip.entries,
+                    names: zip.names,
                     source: shared,
-                    reader: Reader::Zip(zip, extras),
+                    reader: Reader::Zip(zip.reader, zip.extras),
                     password: Mutex::new(password.cloned()),
                     is_roomy: AtomicBool::new(progress.is_roomy()),
                 });
@@ -200,6 +230,7 @@ impl Archive {
             path: path.clone(),
             format: format.expect("handled above"),
             entries,
+            names: None,
             source: Arc::new(source),
             reader,
             password: Mutex::new(password.cloned()),
@@ -226,10 +257,14 @@ impl Archive {
         if self.is_roomy.load(Relaxed) {
             progress.allow_memory();
         }
+        // The new version of an archive must not be read in another way.
+        if let Some(names) = &self.names {
+            progress.read_names_as(names.read_as);
+        }
         work().map_err(|error| about_memory(error, progress))
     }
 
-    pub(crate) fn password(&self) -> Option<Password> {
+    pub fn password(&self) -> Option<Password> {
         self.password.lock().unwrap().clone()
     }
 
@@ -258,8 +293,8 @@ impl Archive {
         })
     }
 
-    /// The folder that several items get.
-    fn wrapper_name(&self) -> String {
+    /// The name of the archive without its ending, which the folder for several items gets.
+    pub fn wrapper_name(&self) -> String {
         let name = self.path.file_name().unwrap_or_default().to_string_lossy();
         name::without_extension(&name).to_owned()
     }
@@ -308,6 +343,18 @@ impl Archive {
         }
     }
 
+    /// Whether reading a file can mean unpacking others that come before it.
+    pub fn is_solid(&self) -> bool {
+        match (&self.reader, self.format) {
+            (Reader::Seven(seven), _) => {
+                let files = seven.files.iter().filter(|file| file.has_stream);
+                files.count() > seven.blocks.len()
+            }
+            (_, Format::Zip | Format::Iso | Format::Packed(_) | Format::Tar(None)) => false,
+            _ => true,
+        }
+    }
+
     pub(crate) fn zip(&self) -> Option<&unzip::Reader> {
         match &self.reader {
             Reader::Zip(zip, _) => Some(zip),
@@ -327,6 +374,12 @@ impl Archive {
             Reader::Tar(links) => Some(links),
             _ => None,
         }
+    }
+
+    pub(crate) fn read_as(&self) -> Names {
+        self.names
+            .as_ref()
+            .map_or(Names::Dos, |names| names.read_as)
     }
 
     pub(crate) fn is_roomy(&self) -> bool {

@@ -4,18 +4,20 @@ use std::time::Duration;
 
 use boomzip::MakeFormat;
 use gpui::{
-    AnyElement, App, Context, Div, FocusHandle, FontWeight, Role, ScrollHandle, SharedString,
-    Stateful, Toggled, Window, WindowHandle, div, prelude::*, px, size,
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, Role, ScrollHandle,
+    SharedString, Stateful, Toggled, Window, WindowHandle, div, prelude::*, px, size,
 };
 
 use super::default_app::{self, Next, State};
+use super::field::{Edited, Field};
 use super::look::{
     BODY, CARD_CORNER, CONTROL, CORNER, Colors, ICON, SMALL, TITLE, button, choices, icon,
 };
 use super::settings::{self, Settings};
-use super::sheet::{KINDS, LEVELS, TARS, about, kind};
+use super::sheet::{KINDS, LEAVE_OUT_EXAMPLE, LEVELS, TARS, about, kind};
+use super::spoken::{Spoken, off, words, words_as};
 use super::updates::{self, Stage};
-use super::view::{BAR, words};
+use super::view::BAR;
 use super::{CloseWindow, NextControl, PreviousControl, frame};
 
 /// The pages, in the order of the list at the side.
@@ -31,7 +33,7 @@ const PAGES: [(Page, &str, &str); 2] = [
 ];
 
 /// A page has at most this many rows.
-const MOST_ROWS: usize = 6;
+const MOST_ROWS: usize = 7;
 
 pub struct SettingsWindow {
     pub page: Page,
@@ -42,6 +44,7 @@ pub struct SettingsWindow {
     /// One for each row, to know which one Tab went to.
     rows: [FocusHandle; MOST_ROWS],
     scroll: ScrollHandle,
+    leave_out: Entity<Field>,
 }
 
 /// Shows the settings, in a window that may be open already.
@@ -78,12 +81,31 @@ impl SettingsWindow {
         // The user may have changed it in the system's own settings.
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
+                // It may have been changed where an archive is made.
+                let kept = settings::get(cx).leave_out;
+                this.leave_out.update(cx, |field, _| {
+                    if field.text().trim() != kept {
+                        field.set(kept, 0);
+                    }
+                });
                 this.ask_system(cx);
             }
             cx.notify();
         })
         .detach();
+        let leave_out = cx.new(|cx| {
+            let mut field = Field::new("Leave out by name", false, cx);
+            field.placeholder = LEAVE_OUT_EXAMPLE.into();
+            field.set(settings::get(cx).leave_out, 0);
+            field
+        });
+        cx.subscribe(&leave_out, |this, field, _: &Edited, cx| {
+            let text = field.read(cx).text().trim().to_owned();
+            this.change(|settings| settings.leave_out = text, cx);
+        })
+        .detach();
         let this = Self {
+            leave_out,
             page: Page::General,
             default_app: None,
             problem: None,
@@ -275,7 +297,7 @@ impl SettingsWindow {
             .child(
                 button("clear-recent", "Clear", false, colors)
                     .aria_label("Clear recent archives")
-                    .when(!has_recent, |button| button.opacity(0.4))
+                    .when(!has_recent, off)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.change(|settings| settings.recent.clear(), cx);
                     })),
@@ -326,7 +348,7 @@ impl SettingsWindow {
             .when(!note.is_empty(), |about| {
                 about.child(
                     words("version-note", note)
-                        .role(Role::Status)
+                        .announced()
                         .text_size(px(SMALL))
                         .text_color(color),
                 )
@@ -341,7 +363,12 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    fn compressing(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn compressing(
+        &self,
+        colors: Colors,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let settings = settings::get(cx);
         let about = about(settings.format).trim_end_matches('.');
         let is_tar = kind(settings.format) == MakeFormat::TarGz;
@@ -357,6 +384,7 @@ impl SettingsWindow {
                     settings.format,
                     |this: &mut Self, format, cx| this.change(|s| s.format = format, cx),
                     colors,
+                    window,
                     cx,
                 ))
                 .into_any_element()
@@ -382,6 +410,7 @@ impl SettingsWindow {
                         );
                     },
                     colors,
+                    window,
                     cx,
                 ))
                 .into_any_element(),
@@ -393,6 +422,7 @@ impl SettingsWindow {
                         settings.level,
                         |this: &mut Self, level, cx| this.change(|s| s.level = level, cx),
                         colors,
+                        window,
                         cx,
                     )
                     .flex_none()
@@ -409,6 +439,9 @@ impl SettingsWindow {
                 this.change(|settings| settings.skip_junk = !settings.skip_junk, cx);
             }))
             .into_any_element(),
+            row("Leave out by name", None, colors)
+                .child(div().flex_none().w(px(220.0)).child(self.leave_out.clone()))
+                .into_any_element(),
             switch(
                 "Hide file names when there is a password",
                 Some(match settings.format {
@@ -434,7 +467,7 @@ impl Render for SettingsWindow {
         let (rows, help) = match self.page {
             Page::General => (self.general(colors, cx), None),
             Page::Compressing => (
-                self.compressing(colors, cx),
+                self.compressing(colors, window, cx),
                 Some(
                     "“Compress with boomzip” in the right-click menu uses these as they are. \
                      Otherwise boomzip asks first, starts with these, and keeps what you choose.",
@@ -444,8 +477,7 @@ impl Render for SettingsWindow {
         let title = PAGES.iter().find(|(page, ..)| *page == self.page);
         let title = title.map_or("", |(_, name, _)| name);
         let bar = div().flex().flex_none().items_center().h(px(BAR)).child(
-            words("title", title)
-                .role(Role::Heading)
+            words_as(Role::Heading, "title", title)
                 .ml(px(16.0))
                 .text_size(px(TITLE))
                 .font_weight(FontWeight::SEMIBOLD),
@@ -493,7 +525,7 @@ impl Render for SettingsWindow {
                     .children(rows)
                     .children(self.problem.clone().map(|problem| {
                         words("problem", problem)
-                            .role(Role::Alert)
+                            .announced_now()
                             .pt(px(12.0))
                             .text_color(colors.error)
                     }))
@@ -507,6 +539,8 @@ impl Render for SettingsWindow {
             );
         let root = div()
             .id("settings")
+            .role(Role::Group)
+            .aria_label("Settings")
             .track_focus(&self.focus)
             .relative()
             .size_full()
@@ -533,9 +567,9 @@ impl Render for SettingsWindow {
 fn labels(label: &'static str, note: Option<&'static str>, colors: Colors) -> Div {
     div()
         .min_w_0()
-        .child(words(("label", label.len()), label))
+        .child(words(SharedString::from(format!("label {label}")), label))
         .children(note.map(|note| {
-            words(("note", label.len()), note)
+            words(SharedString::from(format!("note {label}")), note)
                 .text_size(px(SMALL))
                 .text_color(colors.quiet)
         }))
@@ -562,6 +596,7 @@ fn switch(
         .id(label)
         .role(Role::Switch)
         .aria_label(label)
+        .when_some(note, |switch, note| switch.aria_description(note))
         .aria_toggled(Toggled::from(is_on))
         .focusable()
         .tab_stop(true)

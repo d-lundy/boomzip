@@ -1,14 +1,16 @@
 //! The sheets that lie over the window and ask something.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use boomzip::{
-    Archive, Change, Existing, Level, MakeFormat, Password, Progress, printable, suggested_name,
+    Archive, Change, Existing, Format, Kind, Level, MakeFormat, Names, OldNames, Password,
+    Progress, printable, suggested_name,
 };
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, Focusable, Pixels, Role,
-    ScrollHandle, SharedString, Stateful, Toggled, Window, canvas, deferred, div, fill,
-    linear_color_stop, linear_gradient, point, prelude::*, px, size,
+    AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, Focusable,
+    KeyDownEvent, Pixels, Role, ScrollHandle, SharedString, Stateful, Toggled, Window, canvas,
+    deferred, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size,
 };
 
 use super::change::renaming;
@@ -16,12 +18,13 @@ use super::edits::After;
 use super::field::{Edited, Field};
 use super::frame;
 use super::look::{
-    CARD_CORNER, CONTROL, Colors, ICON, INNER_CORNER, MARK_CORNER, SMALL, TINY_ICON, TITLE, button,
-    choices, icon, icon_button, text_button, tip,
+    CARD_CORNER, CONTROL, CORNER, Colors, ICON, INNER_CORNER, MARK_CORNER, SMALL, TINY_ICON, TITLE,
+    button, choices, group_focus, icon, icon_button, text_button, tip,
 };
 use super::passwords::KEEP;
 use super::settings::{self, Settings};
-use super::view::{Shell, file_name, folder_button, one_folder, words};
+use super::spoken::{Spoken, words, words_as};
+use super::view::{MENU_ROW, Shell, file_name, folder_button, one_folder, options};
 
 /// What the user answered when some work couldn't go on without asking.
 pub enum Answer {
@@ -48,6 +51,7 @@ impl Answer {
 pub struct Answers {
     password: Option<Password>,
     more_memory: bool,
+    names: Option<Names>,
     pub existing: Existing,
 }
 
@@ -56,6 +60,7 @@ impl Default for Answers {
         Self {
             password: None,
             more_memory: false,
+            names: None,
             existing: Existing::Fail,
         }
     }
@@ -71,9 +76,20 @@ impl Answers {
         self
     }
 
+    pub fn for_names(archive: &Archive, names: Names) -> Self {
+        Self {
+            password: archive.password(),
+            names: Some(names),
+            ..Self::default()
+        }
+    }
+
     pub fn open(&self, path: &Path, progress: &Progress) -> boomzip::Result<Archive> {
         if self.more_memory {
             progress.allow_memory();
+        }
+        if let Some(names) = self.names {
+            progress.read_names_as(names);
         }
         Archive::open(path, self.password.as_ref(), progress)
     }
@@ -98,8 +114,11 @@ pub enum Sheet {
         /// GZ and the like are offered only then.
         is_one_file: bool,
         settings: Settings,
+        /// This archive gets converted, and `inputs` has only its path.
+        convert: Option<Arc<Archive>>,
         /// The password.
         field: Entity<Field>,
+        leave_out: Entity<Field>,
         /// The name of the new archive, without the ending.
         name: Entity<Field>,
         /// Where to save it.
@@ -114,6 +133,8 @@ pub enum Sheet {
     Exists { there: PathBuf, retry: Retry },
     /// The path of a program in the shown archive that should be opened.
     Program { path: String },
+    /// How to read the old names in the shown archive.
+    Names { old: OldNames },
     /// Files were dropped on an archive that can be changed.
     Add { inputs: Vec<PathBuf> },
     /// Files in the shown archive that were changed in other apps.
@@ -125,6 +146,18 @@ pub enum Sheet {
         field: Entity<Field>,
         problem: Option<String>,
     },
+    /// The SHA-256 of a file, and a field to compare it with another one.
+    Checksum {
+        name: String,
+        sum: String,
+        field: Entity<Field>,
+    },
+    /// For a new one in this folder of the shown archive.
+    NewFolder {
+        folder: String,
+        field: Entity<Field>,
+        problem: Option<String>,
+    },
 }
 
 impl Sheet {
@@ -132,6 +165,8 @@ impl Sheet {
         match self {
             Sheet::Password { field, .. }
             | Sheet::Compress { field, .. }
+            | Sheet::Checksum { field, .. }
+            | Sheet::NewFolder { field, .. }
             | Sheet::Rename { field, .. } => Some(field),
             _ => None,
         }
@@ -192,6 +227,9 @@ pub const LEVELS: [(Level, &str); 3] = [
     (Level::Best, "Smallest"),
 ];
 
+/// What can be left out by name.
+pub const LEAVE_OUT_EXAMPLE: &str = "Such as *.log, temp";
+
 /// Common limits: e-mail, chat, and disks that hold no larger files.
 const PARTS: [(Option<u64>, &str); 5] = [
     (None, "Don’t split"),
@@ -227,22 +265,67 @@ impl Shell {
 
     /// Asks how to compress, starting with the choices from last time.
     pub fn ask_how(&mut self, inputs: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        if inputs.is_empty() {
-            return;
+        if !inputs.is_empty() {
+            self.ask_how_to_make(inputs, None, window, cx);
         }
+    }
+
+    /// The same for a new archive with the contents of the shown one.
+    pub fn ask_format(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(browser) = &self.browser {
+            let archive = browser.archive.clone();
+            self.ask_how_to_make(vec![archive.path.clone()], Some(archive), window, cx);
+        }
+    }
+
+    fn ask_how_to_make(
+        &mut self,
+        inputs: Vec<PathBuf>,
+        convert: Option<Arc<Archive>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let field = cx.new(|cx| {
             let mut field = Field::new("Password (optional)", true, cx);
             field.placeholder = "Optional".into();
             field
         });
-        let settings = settings::get(cx);
+        let mut settings = settings::get(cx);
+        let leave_out = cx.new(|cx| {
+            let mut field = Field::new("Leave out by name", false, cx);
+            field.placeholder = LEAVE_OUT_EXAMPLE.into();
+            field.set(settings.leave_out.clone(), 0);
+            field
+        });
+        if let Some(archive) = &convert {
+            // Everything that is in it goes along.
+            settings.skip_junk = false;
+            settings.leave_out.clear();
+            if archive.format == Format::Zip && settings.format == MakeFormat::Zip {
+                settings.format = MakeFormat::SevenZip;
+            } else if archive.format == Format::SevenZip && settings.format == MakeFormat::SevenZip
+            {
+                settings.format = MakeFormat::Zip;
+            }
+        }
         let folder = inputs[0].parent().unwrap_or(Path::new("/")).to_owned();
         let suggested = suggested_name(&inputs, settings.format);
         let stem = suggested.trim_end_matches(settings.format.ending());
-        let is_one_file = matches!(&inputs[..], [only] if only.symlink_metadata().is_ok_and(|meta| meta.is_file()));
+        let stem = match &convert {
+            Some(archive) => archive.wrapper_name(),
+            None => stem.to_owned(),
+        };
+        let is_one_file = match &convert {
+            Some(archive) => {
+                matches!(&archive.entries[..], [only] if only.kind == Kind::File && !only.path.contains('/'))
+            }
+            None => {
+                matches!(&inputs[..], [only] if only.symlink_metadata().is_ok_and(|meta| meta.is_file()))
+            }
+        };
         let name = cx.new(|cx| {
             let mut field = Field::new("Name", false, cx);
-            field.set(printable(stem), 0);
+            field.set(printable(&stem), 0);
             field
         });
         cx.subscribe(&name, |this, _, _: &Edited, cx| {
@@ -253,13 +336,16 @@ impl Shell {
         })
         .detach();
         // Nothing that is on should be out of sight.
-        let more = settings.level != Level::Normal || settings.skip_junk;
+        let more =
+            settings.level != Level::Normal || settings.skip_junk || !settings.leave_out.is_empty();
         self.show_sheet(
             Sheet::Compress {
                 inputs,
                 is_one_file,
                 settings,
+                convert,
                 field,
+                leave_out,
                 name,
                 folder,
                 more,
@@ -268,6 +354,21 @@ impl Shell {
             window,
             cx,
         );
+    }
+
+    pub fn show_checksum(
+        &mut self,
+        name: String,
+        sum: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let field = cx.new(|cx| {
+            let mut field = Field::new("Compare with", false, cx);
+            field.placeholder = "Paste another one to compare".into();
+            field
+        });
+        self.show_sheet(Sheet::Checksum { name, sum, field }, window, cx);
     }
 
     /// Files were dropped on the shown archive. They may be meant for it, or for a new one.
@@ -334,10 +435,35 @@ impl Shell {
         );
     }
 
+    pub fn ask_folder_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(browser) = &self.browser else { return };
+        let folder = browser.folder.clone();
+        let field = cx.new(|cx| Field::new("Name", false, cx));
+        let problem = None;
+        self.show_sheet(
+            Sheet::NewFolder {
+                folder,
+                field,
+                problem,
+            },
+            window,
+            cx,
+        );
+    }
+
+    pub fn ask_names(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let old = self.browser.as_ref().and_then(|b| b.archive.names.clone());
+        if let Some(old) = old {
+            self.show_sheet(Sheet::Names { old }, window, cx);
+        }
+    }
+
     fn focus_sheet(&self, sheet: &Sheet, window: &mut Window, cx: &mut Context<Self>) {
         self.sheet_scroll.set_offset(Default::default());
         match sheet {
-            Sheet::Password { field, .. } | Sheet::Rename { field, .. } => {
+            Sheet::Password { field, .. }
+            | Sheet::NewFolder { field, .. }
+            | Sheet::Rename { field, .. } => {
                 window.focus(&field.focus_handle(cx), cx);
             }
             // Return does it at once.
@@ -401,17 +527,27 @@ impl Shell {
         }
         // A name that can't be used is not worth starting over.
         let archive = self.browser.as_ref().map(|browser| browser.archive.clone());
-        if let (
-            Some(Sheet::Rename {
-                path,
-                field,
-                problem,
-            }),
-            Some(archive),
-        ) = (&mut self.sheet, archive)
-        {
-            *problem = renaming(&archive, path, field.read(cx).text()).err();
-            if problem.is_some() {
+        if let Some(archive) = archive {
+            let is_problem = match &mut self.sheet {
+                Some(Sheet::Rename {
+                    path,
+                    field,
+                    problem,
+                }) => {
+                    *problem = renaming(&archive, path, field.read(cx).text()).err();
+                    problem.is_some()
+                }
+                Some(Sheet::NewFolder {
+                    folder,
+                    field,
+                    problem,
+                }) => {
+                    *problem = archive.folder_problem(folder, field.read(cx).text());
+                    problem.is_some()
+                }
+                _ => false,
+            };
+            if is_problem {
                 return cx.notify();
             }
         }
@@ -431,6 +567,12 @@ impl Shell {
             Some(Sheet::Exists { retry, .. }) => {
                 retry(self, Answer::Existing(Existing::KeepBoth), window, cx);
             }
+            Some(Sheet::Names { old }) => {
+                let shown = self.browser.as_ref().and_then(|b| b.archive.names.as_ref());
+                if shown.is_some_and(|shown| shown.read_as != old.read_as) {
+                    self.read_names_as(old.read_as, window, cx);
+                }
+            }
             Some(Sheet::Program { path }) => self.open_program(path, window, cx),
             Some(Sheet::Add { inputs }) => self.add(inputs, window, cx),
             Some(Sheet::Update { after, .. }) => self.save_edits(after, window, cx),
@@ -448,10 +590,20 @@ impl Shell {
                     self.change(what, Change::Rename { path, name }, window, cx);
                 }
             }
+            Some(Sheet::NewFolder { folder, field, .. }) => {
+                let name = field.read(cx).text().to_owned();
+                let what = format!("Making “{name}”");
+                self.change(what, Change::NewFolder { folder, name }, window, cx);
+            }
+            Some(Sheet::Checksum { sum, .. }) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(sum));
+            }
             Some(Sheet::Compress {
                 inputs,
-                settings,
+                mut settings,
+                convert,
                 field,
+                leave_out,
                 name,
                 folder,
                 ..
@@ -460,6 +612,11 @@ impl Shell {
                 let password = field.read(cx).text();
                 let password = (settings.format.can_have_password() && !password.is_empty())
                     .then(|| Password::new(password));
+                if let Some(archive) = convert {
+                    let options = options(&settings, password);
+                    return self.convert(archive, folder.join(name), options, window, cx);
+                }
+                settings.leave_out = leave_out.read(cx).text().trim().to_owned();
                 settings::change(cx, |kept| {
                     if !settings.format.is_single() {
                         kept.format = settings.format;
@@ -467,6 +624,7 @@ impl Shell {
                     kept.level = settings.level;
                     kept.hide_names = settings.hide_names;
                     kept.skip_junk = settings.skip_junk;
+                    kept.leave_out.clone_from(&settings.leave_out);
                 });
                 self.compress(inputs, &settings, (folder, name), password, window, cx);
             }
@@ -503,7 +661,7 @@ impl Shell {
     pub fn sheet(
         &self,
         colors: Colors,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let sheet = self.sheet.as_ref()?;
@@ -523,7 +681,7 @@ impl Shell {
                     .child(password_row(field, colors, cx))
                     .children(wrong.then(|| {
                         words("wrong", "That password didn’t work. Try again.")
-                            .role(Role::Alert)
+                            .announced_now()
                             .text_color(colors.error)
                     }))
                     .child(
@@ -565,6 +723,20 @@ impl Shell {
                 )),
                 "Open",
             ),
+            Sheet::Names { old } => (
+                "Which file names look right?".into(),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(words(
+                        "names-why",
+                        "Old ZIP files don’t say how their names are written. Choose the line \
+                         that you can read.",
+                    ))
+                    .child(name_choices(old, colors, window, cx)),
+                "Read Like This",
+            ),
             Sheet::Add { inputs } => (
                 match inputs.as_slice() {
                     [one] => format!("Add “{}” to this archive?", short(file_name(one))),
@@ -601,20 +773,46 @@ impl Shell {
                 problem,
             } => (
                 format!("Rename “{}”", short(printable(last_name(path)))),
+                name_row(field, problem.as_deref(), colors),
+                "Rename",
+            ),
+            Sheet::NewFolder {
+                folder,
+                field,
+                problem,
+            } => (
+                match folder.as_str() {
+                    "" => "New folder".to_owned(),
+                    _ => format!("New folder in “{}”", short(printable(last_name(folder)))),
+                },
+                name_row(field, problem.as_deref(), colors),
+                "Make Folder",
+            ),
+            Sheet::Checksum { name, sum, field } => (
+                format!("Checksum of “{}”", short(name.clone())),
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
-                    .child(field.clone())
-                    .children(problem.as_ref().map(|problem| {
-                        words("name-problem", printable(problem))
-                            .role(Role::Alert)
-                            .text_color(colors.error)
-                    })),
-                "Rename",
+                    .gap(px(16.0))
+                    .child(
+                        row("SHA-256", colors).child(
+                            div()
+                                .id("sum")
+                                .role(Role::Label)
+                                .aria_value(sum.clone())
+                                .child(in_groups(sum)),
+                        ),
+                    )
+                    .child(
+                        row("Compare with", colors)
+                            .child(field.clone())
+                            .children(comparison(sum, field.read(cx).text(), colors)),
+                    ),
+                "Copy",
             ),
-            Sheet::Compress { inputs, .. } => (
+            Sheet::Compress { inputs, convert, .. } => (
                 match inputs.as_slice() {
+                    [one] if convert.is_some() => format!("Convert “{}”", short(file_name(one))),
                     [one] => format!("Compress “{}”", short(file_name(one))),
                     many => format!("Compress {} items", many.len()),
                 },
@@ -623,7 +821,7 @@ impl Shell {
                     .my(-ROW_SPACE)
                     .flex_col()
                     .children(
-                        self.compress_options(sheet, colors, cx)
+                        self.compress_options(sheet, colors, window, cx)
                             .into_iter()
                             .zip(&self.sheet_rows)
                             .map(|(row, focus)| {
@@ -634,12 +832,16 @@ impl Shell {
                                     .child(row)
                             }),
                     ),
-                "Compress",
+                if convert.is_some() { "Convert" } else { "Compress" },
             ),
         };
         let main = match sheet {
             Sheet::Delete { .. } => colors.with_main(colors.danger),
             _ => colors,
+        };
+        let cancel = match sheet {
+            Sheet::Checksum { .. } => "Close",
+            _ => "Cancel",
         };
         // Return opened this question, and pressing it twice must not start a program.
         let is_risky = matches!(sheet, Sheet::Program { .. });
@@ -647,6 +849,7 @@ impl Shell {
             .id("sheet")
             .role(Role::Dialog)
             .aria_label(title.clone())
+            .modal()
             .key_context("Sheet")
             .track_focus(&self.sheet_focus)
             .occlude()
@@ -662,8 +865,7 @@ impl Shell {
             .bg(colors.raised)
             .shadow_xl()
             .child(
-                words("sheet-title", title)
-                    .role(Role::Heading)
+                words_as(Role::Heading, "sheet-title", title)
                     .text_size(px(TITLE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .flex_none(),
@@ -736,7 +938,7 @@ impl Shell {
                             .child(div().flex_1())
                     })
                     .child(
-                        button("sheet-cancel", "Cancel", is_risky, colors)
+                        button("sheet-cancel", cancel, is_risky, colors)
                             .when(is_risky, |cancel| cancel.track_focus(&self.confirm))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.close_sheet(window, cx);
@@ -796,6 +998,63 @@ fn long_names_keep_their_start_and_end() {
     assert!(long.starts_with('é') && long.contains('…') && long.ends_with("-2026.zip"));
 }
 
+/// Eight digits at a time can be compared by eye.
+fn in_groups(sum: &str) -> String {
+    let digits: Vec<char> = sum.chars().collect();
+    let groups = digits
+        .chunks(8)
+        .map(|group| group.iter().collect::<String>());
+    groups.collect::<Vec<_>>().join(" ")
+}
+
+/// Whether what was pasted is the same checksum. It may have a file name after it.
+fn is_same(sum: &str, pasted: &str) -> Option<bool> {
+    let pasted = pasted.trim().to_lowercase();
+    let pasted = pasted.trim_start_matches("sha256:").trim_start();
+    let is_digit = |c: &char| c.is_ascii_hexdigit();
+    let digits: String = pasted
+        .chars()
+        .filter(|c| *c != ' ')
+        .take_while(is_digit)
+        .collect();
+    let first = pasted.split_whitespace().next().unwrap_or_default();
+    let is_sum = |text: &str| text.len() == 64 && text.chars().all(|c| is_digit(&c));
+    match is_sum(first) {
+        true => Some(first == sum),
+        false => is_sum(&digits).then(|| digits == sum),
+    }
+}
+
+fn comparison(sum: &str, pasted: &str, colors: Colors) -> Option<Stateful<Div>> {
+    if pasted.trim().is_empty() {
+        return None;
+    }
+    let (text, color) = match is_same(sum, pasted) {
+        Some(true) => ("They are the same.", colors.good),
+        Some(false) => ("They are different.", colors.error),
+        None => ("This is not a SHA-256 checksum.", colors.error),
+    };
+    Some(words("comparison", text).announced_now().text_color(color))
+}
+
+#[test]
+fn checksums_are_compared() {
+    let sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert!(in_groups(sum).starts_with("ba7816bf 8f01cfea "));
+    for same in [
+        sum.to_owned(),
+        format!(" {} ", sum.to_uppercase()),
+        format!("sha256:{sum}"),
+        format!("{sum}  abc.zip"),
+        in_groups(sum),
+    ] {
+        assert_eq!(is_same(sum, &same), Some(true), "{same}");
+    }
+    assert_eq!(is_same(sum, &sum.replace('b', "c")), Some(false));
+    assert_eq!(is_same(sum, "abc"), None);
+    assert_eq!(is_same(sum, &sum[..40]), None);
+}
+
 /// The name in a path from an archive.
 fn last_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
@@ -831,13 +1090,16 @@ impl Shell {
         &self,
         sheet: &Sheet,
         colors: Colors,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let Sheet::Compress {
             inputs,
             is_one_file,
             settings,
+            convert,
             field,
+            leave_out,
             name,
             folder,
             more,
@@ -867,14 +1129,24 @@ impl Shell {
         let formats = if *is_one_file {
             let [zip, seven, tar] = KINDS;
             let all = [zip, seven, tar, (MakeFormat::Gz, "Single file")];
-            choices("Format", all, kind(format), choose_kind, colors, cx)
+            choices("Format", all, kind(format), choose_kind, colors, window, cx)
         } else {
-            choices("Format", KINDS, kind(format), choose_kind, colors, cx)
+            choices(
+                "Format",
+                KINDS,
+                kind(format),
+                choose_kind,
+                colors,
+                window,
+                cx,
+            )
         };
         const PACKING: &str = "Compress with";
         let packing = match kind(format) {
-            MakeFormat::TarGz => Some(choices(PACKING, TARS, format, choose, colors, cx)),
-            MakeFormat::Gz => Some(choices(PACKING, SINGLES, format, choose, colors, cx)),
+            MakeFormat::TarGz => Some(choices(PACKING, TARS, format, choose, colors, window, cx)),
+            MakeFormat::Gz => Some(choices(
+                PACKING, SINGLES, format, choose, colors, window, cx,
+            )),
             _ => None,
         };
         let warning = match format {
@@ -887,6 +1159,8 @@ impl Shell {
             }
             _ => None,
         };
+        let has_old_password = |archive: &Arc<Archive>| archive.password().is_some();
+        let loses_password = convert.as_ref().is_some_and(has_old_password);
         let is_separate = settings.separate && inputs.len() > 1;
         let place = file_name(folder);
         let folder = folder_button("save-in", "Save in", &place, colors)
@@ -911,7 +1185,7 @@ impl Shell {
                 )
                 .children(problem.map(|problem| {
                     words("name-problem", problem)
-                        .role(Role::Alert)
+                        .announced_now()
                         .text_color(colors.error)
                 }))
                 .into_any_element(),
@@ -936,6 +1210,13 @@ impl Shell {
             rows.push(
                 row("Password", colors)
                     .child(password_row(field, colors, cx))
+                    .children((loses_password && !has_password).then(|| {
+                        note(
+                            "loses-password",
+                            "The old password isn’t kept. Without a new one, anyone can open it.",
+                            colors,
+                        )
+                    }))
                     .children(warning.map(|warning| note("warning", warning, colors)))
                     .into_any_element(),
             );
@@ -973,6 +1254,7 @@ impl Shell {
                             settings.level,
                             |this: &mut Self, level, cx| this.choose(|s| s.level = level, cx),
                             colors,
+                            window,
                             cx,
                         ))
                         .into_any_element(),
@@ -986,21 +1268,29 @@ impl Shell {
                         settings.split,
                         |this: &mut Self, split, cx| this.choose(|s| s.split = split, cx),
                         colors,
+                        window,
                         cx,
                     ))
                     .into_any_element(),
             );
-            rows.push(
-                check(
-                    "Leave out .git, node_modules and similar folders",
-                    settings.skip_junk,
-                    colors,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.choose(|s| s.skip_junk = !s.skip_junk, cx);
-                }))
-                .into_any_element(),
-            );
+            if convert.is_none() {
+                rows.push(
+                    check(
+                        "Leave out .git, node_modules and similar folders",
+                        settings.skip_junk,
+                        colors,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.choose(|s| s.skip_junk = !s.skip_junk, cx);
+                    }))
+                    .into_any_element(),
+                );
+                rows.push(
+                    row("Leave out by name", colors)
+                        .child(leave_out.clone())
+                        .into_any_element(),
+                );
+            }
         }
         rows
     }
@@ -1094,6 +1384,81 @@ fn more_options(is_open: bool, row: usize, colors: Colors, cx: &mut Context<Shel
     div().flex().child(button)
 }
 
+/// Every way to read old names, each with what it makes of a few of them.
+fn name_choices(
+    old: &OldNames,
+    colors: Colors,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Stateful<Div> {
+    let focus = group_focus("names", window, cx);
+    let has_focus = focus.is_focused(window);
+    let count = Names::ALL.len();
+    let at = Names::ALL.iter().position(|names| *names == old.read_as);
+    let at = at.unwrap_or(0);
+    let choose = |this: &mut Shell, to: usize, cx: &mut Context<Shell>| {
+        if let Some(Sheet::Names { old }) = &mut this.sheet {
+            old.read_as = Names::ALL[to];
+        }
+        cx.notify();
+    };
+    let sample = |names| printable(&old.samples(names).join(", "));
+    div()
+        .id("names")
+        .role(Role::RadioGroup)
+        .aria_label("File names")
+        .track_focus(&focus)
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+            let to = match event.keystroke.key.as_str() {
+                "up" => (at + count - 1) % count,
+                "down" => (at + 1) % count,
+                _ => return,
+            };
+            cx.stop_propagation();
+            choose(this, to, cx);
+        }))
+        .flex()
+        .flex_col()
+        .flex_none()
+        .border_2()
+        .border_color(gpui::transparent_black())
+        .rounded(px(CORNER))
+        .focus_visible(move |style| style.border_color(colors.focus))
+        .children(Names::ALL.into_iter().enumerate().map(|(i, names)| {
+            let on = i == at;
+            let sample = sample(names);
+            div()
+                .id(names.label())
+                .role(Role::RadioButton)
+                .aria_label(format!("{}, {sample}", names.label()))
+                .aria_toggled(Toggled::from(on))
+                .when(on && has_focus, |choice| choice.aria_active_descendant())
+                .aria_position_in_set(i + 1)
+                .aria_size_of_set(count)
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(12.0))
+                .h(px(MENU_ROW))
+                .px(px(8.0))
+                .rounded(px(INNER_CORNER))
+                .map(|line| match on {
+                    true => line.bg(colors.selected),
+                    false => line.hover(move |style| style.bg(colors.control)),
+                })
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(176.0))
+                        .text_size(px(SMALL))
+                        .text_color(colors.quiet)
+                        .child(names.label()),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(sample))
+                .on_click(cx.listener(move |this, _, _, cx| choose(this, i, cx)))
+        }))
+}
+
 fn row(label: &'static str, colors: Colors) -> Div {
     div().flex().flex_col().gap(px(4.0)).child(
         div()
@@ -1107,6 +1472,20 @@ fn note(id: &'static str, text: impl Into<SharedString>, colors: Colors) -> Stat
     words(id, text)
         .text_size(px(SMALL))
         .text_color(colors.quiet)
+}
+
+/// A field for a name, and what is wrong with it.
+fn name_row(field: &Entity<Field>, problem: Option<&str>, colors: Colors) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(field.clone())
+        .children(problem.map(|problem| {
+            words("name-problem", printable(problem))
+                .announced_now()
+                .text_color(colors.error)
+        }))
 }
 
 fn password_row(field: &Entity<Field>, colors: Colors, cx: &mut Context<Shell>) -> Div {

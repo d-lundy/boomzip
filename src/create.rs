@@ -111,11 +111,68 @@ pub struct Options {
     pub password: Option<Password>,
     /// Encrypts the names as well. Only for formats that can.
     pub hide_names: bool,
-    /// Leaves out folders that tools create again, such as `node_modules`.
-    pub skip_junk: bool,
+    pub leave_out: LeaveOut,
     pub if_exists: IfExists,
     /// Cuts the archive into files of at most this many bytes. They never replace anything.
     pub split: Option<u64>,
+}
+
+/// What to leave out of the folders that are compressed. What was chosen itself always stays.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct LeaveOut {
+    /// Folders that tools create again, such as `node_modules`.
+    pub junk: bool,
+    /// Names, where `*` stands for anything and `?` for one character. Case doesn't matter.
+    pub names: Vec<String>,
+}
+
+impl LeaveOut {
+    /// The names in a text such as `*.log, temp`.
+    pub fn names_in(text: &str) -> Vec<String> {
+        let names = text
+            .split(',')
+            .map(|name| name.trim().trim_end_matches('/'));
+        let names = names.filter(|name| !name.is_empty());
+        names.map(str::to_owned).collect()
+    }
+
+    fn has(&self, name: &std::ffi::OsStr) -> bool {
+        if self.junk && is_junk(name) {
+            return true;
+        }
+        if self.names.is_empty() {
+            return false;
+        }
+        let name: Vec<char> = name.to_string_lossy().to_lowercase().chars().collect();
+        let mut patterns = self.names.iter().map(|pattern| pattern.to_lowercase());
+        patterns.any(|pattern| fits(&pattern.chars().collect::<Vec<_>>(), &name))
+    }
+}
+
+/// Goes back only to the last `*`, so a long name with many of them doesn't take forever.
+fn fits(pattern: &[char], name: &[char]) -> bool {
+    let (mut p, mut n) = (0, 0);
+    let mut star = None;
+    while n < name.len() {
+        match pattern.get(p) {
+            Some('*') => {
+                star = Some((p, n));
+                p += 1;
+            }
+            Some(c) if *c == '?' || *c == name[n] => {
+                p += 1;
+                n += 1;
+            }
+            _ => match &mut star {
+                Some((at, taken)) => {
+                    *taken += 1;
+                    (p, n) = (*at + 1, *taken);
+                }
+                None => return false,
+            },
+        }
+    }
+    pattern[p..].iter().all(|c| *c == '*')
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -311,7 +368,7 @@ pub fn create(
     let sources = collect(
         inputs,
         existing.as_ref().map(|m| (output, m)),
-        options.skip_junk,
+        &options.leave_out,
         progress,
         &mut notes,
     )?;
@@ -396,14 +453,14 @@ fn is_junk(name: &std::ffi::OsStr) -> bool {
 pub(crate) fn collect(
     inputs: &[impl AsRef<Path>],
     output: Option<(&Path, &Metadata)>,
-    skip_junk: bool,
+    leave_out: &LeaveOut,
     progress: &Progress,
     notes: &mut Vec<String>,
 ) -> Result<Vec<Source>> {
     let mut sources = Vec::new();
     let mut seen = HashSet::new();
     let mut names = HashSet::new();
-    let mut left_out = 0;
+    let mut left_out: Option<(String, usize)> = None;
     let output = output.and_then(|(path, meta)| sys::file_id(path, meta));
 
     for input in inputs {
@@ -442,8 +499,9 @@ pub(crate) fn collect(
                 let mut children = Vec::new();
                 for child in fs::read_dir(&path).at(&path)? {
                     let child = child.at(&path)?.file_name();
-                    if skip_junk && is_junk(&child) {
-                        left_out += 1;
+                    if leave_out.has(&child) {
+                        let name = || (child.to_string_lossy().into_owned(), 0);
+                        left_out.get_or_insert_with(name).1 += 1;
                         continue;
                     }
                     // Finder's window settings mean nothing on another computer.
@@ -484,14 +542,50 @@ pub(crate) fn collect(
             });
         }
     }
-    if left_out > 0 {
-        let items = if left_out == 1 { "item" } else { "items" };
-        notes.push(format!(
-            "Left out {left_out} {items} such as “.git” or “node_modules”."
-        ));
+    match left_out {
+        Some((name, 1)) => notes.push(format!("Left out “{name}”.")),
+        Some((name, n)) => notes.push(format!("Left out {n} items, such as “{name}”.")),
+        None => {}
     }
     if sources.is_empty() {
         return Err(Error::NothingToAdd);
     }
     Ok(sources)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_to_leave_out() {
+        let fits = |pattern: &str, name: &str| {
+            let names = LeaveOut::names_in(pattern);
+            LeaveOut { junk: false, names }.has(name.as_ref())
+        };
+        for (pattern, name) in [
+            ("*.log", "a.log"),
+            ("*.log", ".LOG"),
+            ("temp, *.LOG", "a.b.log"),
+            ("temp/", "Temp"),
+            ("a*b*c", "aXbXbc"),
+            ("?.txt", "ü.txt"),
+            ("*", "x"),
+            ("~$*", "~$letter.docx"),
+        ] {
+            assert!(fits(pattern, name), "{pattern} {name}");
+        }
+        for (pattern, name) in [
+            ("*.log", "a.log.txt"),
+            ("temp", "temp2"),
+            ("a*b*c", "abcd"),
+            ("?.txt", ".txt"),
+            ("[a]", "a"),
+            (" , ,", ""),
+            ("", "a"),
+        ] {
+            assert!(!fits(pattern, name), "{pattern} {name}");
+        }
+        assert!(!fits(&"a*".repeat(50), &"a".repeat(49)), "and it is quick");
+    }
 }

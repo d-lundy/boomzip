@@ -1,6 +1,7 @@
 //! Copying files out of an archive and pasting files into it. GPUI only copies text, so this talks
 //! to the system itself.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,6 +17,14 @@ use super::view::Shell;
 /// After this long, say that the files are ready.
 const LONG: Duration = Duration::from_secs(2);
 
+/// Items of an archive that will move when they are pasted.
+pub struct CutItems {
+    archive: Arc<Archive>,
+    paths: BTreeSet<String>,
+    /// What the clipboard has for as long as they are meant.
+    marker: String,
+}
+
 impl Shell {
     /// Puts the selected items on the clipboard, for other programs and other archives.
     pub fn copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -27,11 +36,49 @@ impl Shell {
             Some(row) => format!("“{}”", printable(row.name())),
             None => format!("{} items", browser.selected()),
         };
+        self.cut = None;
         // They may have been dragged out just before.
         if let Some(ready) = self.files.ready(&selection) {
             return self.offer_files(&ready, window, cx);
         }
         self.copy_these(browser.archive.clone(), selection, label, window, cx);
+    }
+
+    /// Marks the selected items. Pasting moves them, in this archive only.
+    pub fn cut(&mut self, cx: &mut Context<Self>) {
+        let Some(browser) = &self.browser else { return };
+        let paths = browser.selected_paths();
+        let names = paths.iter().map(|path| printable(path)).collect::<Vec<_>>();
+        let marker = names.join("\n");
+        // As soon as anything else is copied anywhere, these are no longer meant.
+        cx.write_to_clipboard(ClipboardItem::new_string(marker.clone()));
+        self.cut = Some(CutItems {
+            archive: browser.archive.clone(),
+            paths: paths.into_iter().collect(),
+            marker,
+        });
+        cx.notify();
+    }
+
+    pub fn is_cut(&self, path: &str) -> bool {
+        self.cut
+            .as_ref()
+            .is_some_and(|cut| cut.paths.contains(path))
+    }
+
+    /// Moves what was cut to the shown folder. Returns whether there was something.
+    fn paste_cut(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (Some(cut), Some(browser)) = (self.cut.take(), &self.browser) else {
+            return false;
+        };
+        cx.notify();
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        if !Arc::ptr_eq(&cut.archive, &browser.archive) || text.as_ref() != Some(&cut.marker) {
+            return false;
+        }
+        let folder = browser.folder.clone();
+        self.move_to(cut.paths.into_iter().collect(), &folder, window, cx);
+        true
     }
 
     fn copy_these(
@@ -83,6 +130,9 @@ impl Shell {
     /// Adds copied files to the shown folder. Without an archive that can be changed, it is the
     /// same as dropping them.
     pub fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.paste_cut(window, cx) {
+            return;
+        }
         let paths = read(cx);
         if paths.is_empty() {
             return;

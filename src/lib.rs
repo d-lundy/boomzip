@@ -3,6 +3,7 @@
 mod archive;
 mod attributes;
 mod cab;
+mod convert;
 mod create;
 mod deb;
 mod deflate;
@@ -35,14 +36,15 @@ mod unzip;
 pub mod update;
 mod zip_writer;
 
-pub use archive::{Archive, Damage, Entry, Format, Kind, Selection, looks_like_archive};
-pub use create::{Created, IfExists, Level, MakeFormat, Options, create};
+pub use archive::{Archive, Damage, Entry, Format, Kind, OldNames, Selection, looks_like_archive};
+pub use convert::checksum;
+pub use create::{Created, IfExists, LeaveOut, Level, MakeFormat, Options, create};
 pub use disk::{remove, remove_tree};
 pub use edit::Change;
 pub use error::{Error, Result};
 pub use extract::{Existing, Extracted};
 pub use lock::Password;
-pub use name::{printable, size as printable_size, suggested_name};
+pub use name::{Names, printable, size as printable_size, suggested_name};
 pub use packing::Packing;
 pub use progress::{Progress, interrupt};
 pub use rar::{is_rar_helper, serve_rar, use_rar_helper};

@@ -83,7 +83,9 @@ pub fn progress(
         .aria_label(label)
         .aria_min_numeric_value(0.0)
         .aria_max_numeric_value(100.0)
-        .aria_numeric_value((fraction.unwrap_or(0.0) * 100.0).floor().into())
+        .when_some(fraction, |bar, fraction| {
+            bar.aria_numeric_value((fraction * 100.0).floor().into())
+        })
         .relative()
         .h(px(6.0))
         .w_full()

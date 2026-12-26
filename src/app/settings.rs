@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use boomzip::{Level, MakeFormat};
+use boomzip::{LeaveOut, Level, MakeFormat};
 use gpui::{App, Global};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -11,6 +11,8 @@ pub struct Settings {
     pub level: Level,
     pub hide_names: bool,
     pub skip_junk: bool,
+    /// Names to leave out as well, such as `*.log, temp`.
+    pub leave_out: String,
     /// Moves an archive to the trash after everything in it was extracted.
     pub trash: bool,
     /// Whether a password was ever kept. Until then, the system's store is left alone.
@@ -53,6 +55,7 @@ impl Settings {
                 }
                 "hide_names" => all.hide_names = value == "yes",
                 "skip_junk" => all.skip_junk = value == "yes",
+                "leave_out" => all.leave_out = value.into(),
                 "trash" => all.trash = value == "yes",
                 "updates" => all.updates = Some(value == "yes"),
                 "looked" => all.looked = value.parse().ok(),
@@ -62,6 +65,13 @@ impl Settings {
             }
         }
         all
+    }
+
+    pub fn left_out(&self) -> LeaveOut {
+        LeaveOut {
+            junk: self.skip_junk,
+            names: LeaveOut::names_in(&self.leave_out),
+        }
     }
 
     /// Puts an archive at the top of the recent ones.
@@ -88,6 +98,9 @@ impl Settings {
         }
         if let Some(looked) = self.looked {
             text.push_str(&format!("looked={looked}\n"));
+        }
+        if !self.leave_out.trim().is_empty() {
+            text.push_str(&format!("leave_out={}\n", self.leave_out.trim()));
         }
         // A name that isn't one line of text can't be kept.
         let recent = self.recent.iter().filter_map(|path| path.to_str());
@@ -164,6 +177,7 @@ mod tests {
                     level,
                     hide_names: true,
                     skip_junk: true,
+                    leave_out: "*.log, a = b".into(),
                     trash: true,
                     has_passwords: true,
                     updates: Some(true),

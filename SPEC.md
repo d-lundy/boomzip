@@ -9,7 +9,7 @@ One archive app for everyday use on macOS, Windows and Linux, that is small, fas
 
 ## Formats
 
-| Format | Open | Make | Add, rename, delete |
+| Format | Open | Make | Add, rename, move, delete |
 | --- | --- | --- | --- |
 | ZIP, also with AES-256 | Yes | Yes | Yes |
 | ZIP with the old ZipCrypto encryption | Yes | No, it is broken | |
@@ -25,7 +25,13 @@ What boomzip makes has to open in the standard tools: 7-Zip, `unzip`, `tar`, `gz
 
 ## Behavior
 
+- **Converting** makes a new archive from any that opens, and leaves the old one as it is. It goes through a hidden folder
+  next to the new one, so it needs room for the contents. Who owned the files in a TAR is not kept.
+- **Names in old ZIP files** that don't say how they are written are guessed from all of them together. If the guess is wrong,
+  the window offers the other ways, with samples.
 - **The window** shows what is inside before anything is extracted. It searches, sorts, previews and tests.
+- **Items move** to another folder by dragging, or with cut and paste.
+- **Leaving out by name** takes names and patterns with `*` and `?`, such as `*.log`, and is remembered.
 - **Files leave and enter** by extracting, dragging, or copy and paste. A file changed in another app is noticed, and goes
   back into the archive only after a yes.
 - **Several jobs** can run at once, each with its own progress and cancel.
@@ -37,6 +43,18 @@ What boomzip makes has to open in the standard tools: 7-Zip, `unzip`, `tar`, `gz
   in Windows' own settings.
 - **An encrypted ZIP still shows its file names.** The window says so and offers 7z. It also says that the tools built into
   macOS and Windows may not open such a ZIP.
+
+- **Previews in solid archives** are read ahead. When a preview was slow, the files around it are read together in the
+  background, up to 256 MB of them, so that the next ones are there at once.
+
+## For everyone
+
+- Everything works with the keyboard alone. Dragging always has another way: a menu, a button, or cut and paste.
+- Screen readers get a name for every control and the text of everything that is shown. They follow the arrow keys in lists
+  and choices, and the cursor in text fields. Results and errors are read aloud when they appear. The tests check the names
+  in every state of the window that they reach.
+- Text has a contrast of at least 4.5, and signs and rings of at least 3, in both looks. The tests check it.
+- Color never says something alone, and nothing moves if the system asks for less motion.
 
 ## Safety rules
 
@@ -71,16 +89,16 @@ A change that breaks a limit needs a decision, not just a note. The package scri
 
 | | Now | Limit |
 | --- | --- | --- |
-| macOS app | 6.6 MB | 7 MB |
-| macOS disk image | 3.1 MB | 3.5 MB |
-| Windows app | 9.5 MB | 10 MB |
-| Windows installer | 5.5 MB | 6 MB |
-| Windows portable ZIP | 5.6 MB | 6 MB |
-| Windows command | 2.6 MB | 3 MB |
-| Linux app | 16.3 MB | 17.5 MB |
-| Linux `.deb` | 6.4 MB | 9 MB |
-| Linux `.tar.gz` | 8.1 MB | 9 MB |
-| Command line only | 2.1 MB on macOS, 2.6 MB on Linux | 2.5 MB and 3 MB |
+| macOS app | 6.9 MB | 7 MB |
+| macOS disk image | 3.3 MB | 3.5 MB |
+| Windows app | 9.9 MB | 10 MB |
+| Windows installer | 5.8 MB | 6 MB |
+| Windows portable ZIP | 5.9 MB | 6 MB |
+| Windows command | 2.8 MB | 3 MB |
+| Linux app | 16.5 MB | 17.5 MB |
+| Linux `.deb` | 5.9 MB | 9 MB |
+| Linux `.tar.gz` | 7.6 MB | 9 MB |
+| Command line only | 2.3 MB on macOS, 2.6 MB on Linux | 2.5 MB and 3 MB |
 | Searching or sorting 100,000 items | 10 to 64 ms | 100 ms |
 | Memory of an idle window | 35 MB on macOS, 43 MB on Windows | 60 MB |
 
@@ -118,12 +136,14 @@ A change that breaks a limit needs a decision, not just a note. The package scri
 - CAB files with Quantum compression, CAB files whose contents go on in another CAB file, and RPM files that only hold the
   changes to an older version don't open. boomzip says so.
 - Checks for updates don't use a proxy that is only set in the system's settings.
-- Previews can take a while in solid archives. To reach one file, a solid RAR or an RPM must be read from the start, and a
-  7z or CAB from the start of the block that holds the file.
+- The first preview in a large solid archive can take a while. To reach one file, a solid RAR, a compressed TAR or an RPM must
+  be read from the start, and a 7z or CAB from the start of the block that holds the file.
+- What screen readers get is tested, but nobody has used boomzip with VoiceOver, Narrator or Orca for real work yet.
+- Text has one size. boomzip follows the scale of the screen, but not the systems' settings for larger text alone.
 
 ## Next
 
-1. **1.0**: no new features. Fixes, accessibility, and a full check by hand on each system.
-2. **Later, maybe**: Linux on ARM64, comparing and converting archives.
+1. **1.0**: no new features. Fixes, and a full check by hand on each system, also with its screen reader.
+2. **Later, maybe**: Linux on ARM64, comparing archives.
 
 **Not planned**: making RAR, repairing archives, cloud storage, accounts, tracking, plug-ins, phone versions, and DMG files, which macOS opens itself.

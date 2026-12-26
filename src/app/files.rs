@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use boomzip::{Archive, Error, Existing, Kind, Progress, Selection, printable};
 use gpui::{
@@ -11,6 +11,7 @@ use gpui::{
     div, prelude::*, px,
 };
 
+use super::ahead::{Ahead, SLOW};
 use super::copies::Copies;
 use super::drag::Way;
 #[cfg(target_os = "linux")]
@@ -70,6 +71,7 @@ pub struct Files {
     /// Copies for the preview, by path in the archive.
     seen: HashMap<String, PathBuf>,
     reading: Option<Arc<Progress>>,
+    ahead: Option<Ahead>,
     dragged: Option<Dragged>,
     /// The label for the drag that is going on.
     #[cfg(target_os = "linux")]
@@ -90,11 +92,23 @@ impl Files {
         *self = Self::default();
     }
 
+    #[cfg(test)]
+    pub fn copy(&self, path: &str) -> Option<PathBuf> {
+        self.seen.get(path).cloned()
+    }
+
     /// Copies of exactly these items, if there are any.
     pub fn ready(&self, selection: &Selection) -> Option<Vec<PathBuf>> {
         let dragged = self.dragged.as_ref()?;
         let is_it = dragged.selection == *selection && dragged.ready.exist();
         is_it.then(|| dragged.ready.paths.lock().unwrap().clone())?
+    }
+
+    /// What was made ready is not needed after all.
+    pub fn stop_dragging(&mut self) {
+        if let Some(progress) = self.dragged.take().and_then(|dragged| dragged.progress) {
+            progress.cancel();
+        }
     }
 
     /// Whether this was the work for the preview that is shown.
@@ -109,6 +123,7 @@ impl Files {
 struct Dragged {
     selection: Selection,
     ready: Arc<Ready>,
+    progress: Option<Arc<Progress>>,
 }
 
 #[derive(Default)]
@@ -365,13 +380,22 @@ impl Shell {
             this.show_preview(window, cx);
         });
         let wanted = path.clone();
+        let coming = self.files.ahead.as_ref().and_then(|ahead| ahead.has(&path));
+        let is_alone = seen.is_none() && coming.is_none();
+        let start = Instant::now();
         let reading = self.start(
             format!("Reading “{name}”"),
             Turn::Now,
             move |progress| {
                 let copy = match seen {
                     Some(copy) if copy.exists() => copy,
-                    _ => copy_one(&archive, &path, progress)?,
+                    _ => {
+                        let coming = coming.map(|coming| coming.wait(progress)).transpose()?;
+                        match coming.flatten() {
+                            Some(copy) => copy,
+                            None => copy_one(&archive, &path, progress)?,
+                        }
+                    }
                 };
                 let content = look_at(&copy).map_err(|source| Error::Io {
                     path: copy.clone(),
@@ -382,6 +406,9 @@ impl Shell {
             move |this, (copy, content), _, _| {
                 this.files.seen.insert(wanted.clone(), copy.clone());
                 this.files.reading = None;
+                if is_alone && start.elapsed() >= SLOW {
+                    this.files.ahead = this.browser.as_ref().and_then(Ahead::start);
+                }
                 let preview = this.preview.as_mut().filter(|p| p.path == wanted)?;
                 let is_plain = matches!(content, Content::Text { .. }) && !is_formatted(&wanted);
                 // Tests have no screen for the panel.
@@ -489,6 +516,7 @@ impl Shell {
         self.files.dragged = Some(Dragged {
             selection: selection.clone(),
             ready: ready.clone(),
+            progress: None,
         });
         let again = (archive.clone(), selection.clone(), label.clone());
         let retry: Retry = Box::new(move |this, answer, window, cx| {
@@ -497,7 +525,7 @@ impl Shell {
             this.files.dragged = None;
             this.prepare_drag(archive, selection, label, window, cx);
         });
-        self.start(
+        let progress = self.start(
             format!("Getting “{label}” ready"),
             Turn::Now,
             move |progress| {
@@ -522,6 +550,9 @@ impl Shell {
             window,
             cx,
         );
+        if let Some(dragged) = &mut self.files.dragged {
+            dragged.progress = Some(progress);
+        }
     }
 
     /// The files for the drag that leaves the window now, if they are ready in time.

@@ -37,7 +37,7 @@ foreach ($one in $Arch) {
     $name = "dist\boomzip-$version-windows-$one"
     & $iscc /Qp "/DVersion=$version" "/DArch=$one" packaging\windows\boomzip.iss
     if ($tool) {
-        & "dist\windows\$tool\boomzip.com" zip "$name.zip" "$from\boomzip.exe" "$from\boomzip.com" "$from\LICENSE.txt" "$from\NOTICE.txt"
+        & "dist\windows\$tool\boomzip.com" zip --best "$name.zip" "$from\boomzip.exe" "$from\boomzip.com" "$from\LICENSE.txt" "$from\NOTICE.txt"
     } else {
         & "$env:SystemRoot\System32\tar.exe" -a -c -f "$name.zip" -C $from boomzip.exe boomzip.com LICENSE.txt NOTICE.txt
     }

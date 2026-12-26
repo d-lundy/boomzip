@@ -12,7 +12,8 @@ use gpui::{
 
 use super::frame;
 use super::look::{Colors, SMALL, button, empty, icon_button};
-use super::view::{BAR, Shell, words};
+use super::spoken::{Spoken, words};
+use super::view::{BAR, Shell};
 
 /// How much of a long text is shown.
 const MOST_TEXT: u64 = 1 << 20;
@@ -154,7 +155,7 @@ impl Shell {
     ) -> Option<AnyElement> {
         let shown = self.preview.as_ref()?.shown.as_ref()?;
         let message = |text: &'static str| {
-            empty("file", words("preview-message", text), colors).into_any_element()
+            empty("file", words("preview-message", text).announced(), colors).into_any_element()
         };
         let mut mono = font(if cfg!(target_os = "macos") {
             "Menlo"
@@ -198,6 +199,9 @@ impl Shell {
             Content::Picture(_) => message(NO_PREVIEW),
             #[cfg(not(target_os = "macos"))]
             Content::Picture(path) => div()
+                .id("preview-picture")
+                .role(Role::Image)
+                .aria_label(format!("Picture {}", shown.name))
                 .size_full()
                 .flex()
                 .items_center()
@@ -231,6 +235,8 @@ impl Shell {
             .bg(colors.window)
             .child(
                 words("preview-name", name.clone())
+                    .aria_value(format!("Preview of {name}"))
+                    .announced()
                     // The round buttons of macOS come before it.
                     .when(!(is_whole && cfg!(target_os = "macos")), |name| {
                         name.ml(px(8.0))

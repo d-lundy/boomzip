@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use boomzip::{
-    Archive, Change, Error, Existing, IfExists, Level, MakeFormat, Options, Password, Progress,
-    all_parts, create,
+    Archive, Change, Error, Existing, IfExists, Level, MakeFormat, Names, Options, Password,
+    Progress, all_parts, create,
 };
 use common::*;
 use tempfile::{TempDir, tempdir};
@@ -109,7 +109,7 @@ fn add(inputs: &[PathBuf], folder: &str) -> Change {
         inputs: inputs.to_vec(),
         folder: folder.into(),
         level: Level::Normal,
-        skip_junk: false,
+        leave_out: Default::default(),
     }
 }
 
@@ -1045,4 +1045,289 @@ fn split_zips_can_be_changed() {
     assert_eq!(count(), 1, "an ordinary ZIP file again");
     assert_eq!(case.contents().len(), before.len() - 1);
     case.assert_clean();
+}
+
+fn old_names(names: Names) -> (&'static encoding_rs::Encoding, [&'static str; 3]) {
+    match names {
+        Names::Japanese => (
+            encoding_rs::SHIFT_JIS,
+            [
+                "資料/ソース表示.txt",
+                "資料/新しい予定.txt",
+                "資料/桜の写真.jpg",
+            ],
+        ),
+        _ => (
+            encoding_rs::IBM866,
+            ["Папка/Отчёт.txt", "Папка/Договор.txt", "Папка/Море.jpg"],
+        ),
+    }
+}
+
+fn paths(archive: &Archive) -> Vec<&str> {
+    archive.entries.iter().map(|e| &*e.path).collect()
+}
+
+/// Old ZIP files don't say how their names are written. They have to stay readable through every
+/// change, also when a change leaves too little to guess from.
+#[test]
+fn old_names_survive_changes() {
+    for names in [Names::Japanese, Names::CyrillicDos] {
+        let (encoding, texts) = old_names(names);
+        let raw = texts.map(|name| Raw {
+            system: 0,
+            ..Raw::file(encoding.encode(name).0, name.as_bytes())
+        });
+        let case = Case::new(&Options::default());
+        fs::write(&case.zip, raw_zip(&raw)).unwrap();
+        let archive = open(&case.zip);
+        assert_eq!(archive.names.as_ref().unwrap().read_as, names);
+        assert_eq!(paths(&archive), texts);
+        let there = case.contents();
+        assert!(texts.iter().all(|t| there.contains_key(*t)), "{there:?}");
+
+        let folder = texts[0].split('/').next().unwrap();
+        fs::write(case.path("neu ü.txt"), "new").unwrap();
+        case.change(Change::Add {
+            inputs: vec![case.path("neu ü.txt")],
+            folder: folder.into(),
+            level: Level::Fast,
+            leave_out: Default::default(),
+        })
+        .unwrap();
+        case.change(Change::Rename {
+            path: texts[1].into(),
+            name: "é.txt".into(),
+        })
+        .unwrap();
+        case.change(Change::Delete(vec![texts[2].into()])).unwrap();
+        let archive = open(&case.zip);
+        archive.test(&Progress::new()).unwrap();
+        let expected = [
+            texts[0],
+            &format!("{folder}/é.txt"),
+            &format!("{folder}/neu ü.txt"),
+        ];
+        assert_eq!(paths(&archive), expected);
+        case.assert_clean();
+    }
+}
+
+#[test]
+fn old_names_can_be_read_in_another_way() {
+    let case = Case::new(&Options::default());
+    // “ŁódŹ” as Polish DOS wrote it, which nothing can tell from accents of other languages.
+    let raw = Raw::file(b"\x9d\xa2d\x8d.txt", b"x");
+    fs::write(&case.zip, raw_zip(&[raw])).unwrap();
+    let archive = open(&case.zip);
+    let names = archive.names.clone().unwrap();
+    assert_eq!(names.read_as, Names::Dos);
+    assert_eq!(names.samples(Names::CentralDos), ["ŁódŹ.txt"]);
+
+    let progress = Progress::new();
+    progress.read_names_as(Names::CentralDos);
+    let archive = Archive::open(&case.zip, None, &progress).unwrap();
+    assert_eq!(paths(&archive), ["ŁódŹ.txt"]);
+    // The choice stays while this archive is open, also after a change.
+    let rename = Change::Rename {
+        path: "ŁódŹ.txt".into(),
+        name: "a.txt".into(),
+    };
+    archive.change(&rename, &Progress::new()).unwrap();
+    assert_eq!(paths(&archive.reopen(&Progress::new()).unwrap()), ["a.txt"]);
+    // Names that say what they are aren't affected.
+    assert!(open(&case.zip).names.is_none());
+}
+
+/// Some tools write the name again in UTF-8, next to the old one.
+#[test]
+fn a_second_name_in_utf8_wins() {
+    let field = |raw: &[u8], name: &str| {
+        let mut data = vec![1];
+        data.extend(crc32fast::hash(raw).to_le_bytes());
+        data.extend(name.as_bytes());
+        [&[0x75, 0x70][..], &(data.len() as u16).to_le_bytes(), &data].concat()
+    };
+    let raw = b"\x82\xa0.txt";
+    let good = Raw {
+        extra: field(raw, "Жук.txt"),
+        ..Raw::file(raw, b"x")
+    };
+    // This one belongs to a name that was changed since.
+    let stale = Raw {
+        extra: field(b"other", "wrong.txt"),
+        ..Raw::file(b"caf\x82.txt", b"y")
+    };
+    let case = Case::new(&Options::default());
+    fs::write(&case.zip, raw_zip(&[good, stale])).unwrap();
+    assert_eq!(paths(&open(&case.zip)), ["Жук.txt", "café.txt"]);
+    case.change(Change::Rename {
+        path: "café.txt".into(),
+        name: "b.txt".into(),
+    })
+    .unwrap();
+    assert_eq!(paths(&open(&case.zip)), ["Жук.txt", "b.txt"]);
+    // A name that leads out of the archive is refused there as well.
+    let evil = Raw {
+        extra: field(raw, "../evil"),
+        ..Raw::file(raw, b"x")
+    };
+    fs::write(&case.zip, raw_zip(&[evil])).unwrap();
+    let result = Archive::open(&case.zip, None, &Progress::new());
+    assert!(matches!(result, Err(Error::UnsafePath(_))));
+}
+
+fn move_to(paths: &[&str], folder: &str) -> Change {
+    Change::Move {
+        paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+        folder: folder.into(),
+    }
+}
+
+/// `t.zip`, `t.7z` and `t.tar.gz` with the same contents as `Case::new`.
+fn every_kind() -> Vec<Case> {
+    let kinds = [MakeFormat::Zip, MakeFormat::SevenZip, MakeFormat::TarGz];
+    let make = |format: MakeFormat| {
+        let mut case = Case::new(&Options::default());
+        if format != MakeFormat::Zip {
+            fs::remove_file(&case.zip).unwrap();
+            case.zip = case.path("t").with_extension(&format.ending()[1..]);
+            let options = Options {
+                format,
+                ..Options::default()
+            };
+            create(&case.zip, &[case.path("t")], &options, &Progress::new()).unwrap();
+        }
+        case
+    };
+    kinds.into_iter().map(make).collect()
+}
+
+#[test]
+fn items_can_be_moved() {
+    for case in every_kind() {
+        let zip = &case.zip;
+        let mut expected = case.contents();
+        // A folder with everything in it, and a file, into another folder. What is inside a chosen
+        // folder doesn't have to be chosen, but may be.
+        let change = move_to(&["t/in", "t/in/b.txt", "t/a.txt"], "t/empty");
+        assert_eq!(change.new_path("t/in/b.txt").unwrap(), "t/empty/in/b.txt");
+        assert_eq!(change.new_path("t/inside"), None);
+        case.change(change).unwrap();
+        for (from, to) in [
+            ("t/a.txt", "t/empty/a.txt"),
+            ("t/in/b.txt", "t/empty/in/b.txt"),
+            ("t/in/deep/c.txt", "t/empty/in/deep/c.txt"),
+        ] {
+            let data = expected.remove(from).unwrap();
+            expected.insert(to.into(), data);
+        }
+        let files = |all: BTreeMap<String, Vec<u8>>| -> BTreeMap<String, Vec<u8>> {
+            all.into_iter()
+                .filter(|(_, data)| !data.is_empty())
+                .collect()
+        };
+        assert_eq!(files(case.contents()), files(expected.clone()), "{zip:?}");
+
+        // Up to the top level.
+        case.change(move_to(&["t/empty/a.txt"], "")).unwrap();
+        assert!(paths(&open(zip)).contains(&"a.txt"));
+        case.assert_clean();
+    }
+}
+
+#[test]
+fn what_cannot_move_stays() {
+    for case in every_kind() {
+        case.change(Change::Rename {
+            path: "t/a.txt".into(),
+            name: "B.txt".into(),
+        })
+        .unwrap();
+        let before = fs::read(&case.zip).unwrap();
+        for (paths, folder, reason) in [
+            (&["t/in"][..], "t/in/deep", "into itself"),
+            (&["t/in"], "t/in", "into itself"),
+            (&["t/B.txt"], "t/in", "already exists"),
+            (&["t/B.txt", "t/in/b.txt"], "t/empty", "Two of these"),
+            (&["t/B.txt"], "t/in/b.txt", "not in this archive"),
+            (&["t/B.txt"], "nowhere", "not in this archive"),
+        ] {
+            let list: Vec<_> = paths.iter().map(|p| (*p).to_owned()).collect();
+            let problem = open(&case.zip).move_problem(&list, folder);
+            assert!(problem.unwrap().contains(reason), "{paths:?} {folder}");
+            let result = case.change(move_to(paths, folder));
+            assert!(matches!(result, Err(Error::Unsupported(_))));
+        }
+        // They are there already, or not at all.
+        assert!(case.change(move_to(&["t/B.txt"], "t")).is_err());
+        assert!(matches!(
+            case.change(move_to(&["t/gone.txt"], "t/in")),
+            Err(Error::Changed)
+        ));
+        assert_eq!(fs::read(&case.zip).unwrap(), before);
+        case.assert_clean();
+    }
+}
+
+#[test]
+fn new_folders_can_be_made() {
+    for case in every_kind() {
+        let make = |folder: &str, name: &str| {
+            case.change(Change::NewFolder {
+                folder: folder.into(),
+                name: name.into(),
+            })
+        };
+        make("t/in", "Neu ü").unwrap();
+        make("", "top").unwrap();
+        let archive = open(&case.zip);
+        for path in ["t/in/Neu ü", "top"] {
+            let folder = archive.entries.iter().find(|e| e.path == path).unwrap();
+            assert_eq!(folder.kind, boomzip::Kind::Folder);
+            assert!(folder.modified.is_some());
+        }
+        case.change(move_to(&["t/a.txt"], "t/in/Neu ü")).unwrap();
+        assert!(paths(&open(&case.zip)).contains(&"t/in/Neu ü/a.txt"));
+        for (folder, name) in [("t", "IN"), ("", "a/b"), ("", ".."), ("", " ")] {
+            assert!(matches!(make(folder, name), Err(Error::Unsupported(_))));
+        }
+        case.assert_clean();
+    }
+}
+
+/// Finder's hidden items go with the files they belong to, and links still find their files.
+#[test]
+fn hidden_items_and_hard_links_follow_a_move() {
+    let case = Case::new(&Options::default());
+    let raw = [
+        Raw::folder("d/", 0o755),
+        Raw::file("a.txt", b"text"),
+        Raw::file("__MACOSX/._a.txt", b"\0\x05\x16\x07hidden"),
+    ];
+    fs::write(&case.zip, raw_zip(&raw)).unwrap();
+    case.change(move_to(&["a.txt"], "d")).unwrap();
+    let bytes = fs::read(&case.zip).unwrap();
+    let has = |name: &[u8]| bytes.windows(name.len()).any(|part| part == name);
+    assert!(has(b"__MACOSX/d/._a.txt") && !has(b"__MACOSX/._a.txt"));
+
+    let tar = case.path("links.tar");
+    let mut out = tar::Builder::new(fs::File::create(&tar).unwrap());
+    let mut header = tar::Header::new_gnu();
+    header.set_mode(0o644);
+    header.set_size(4);
+    out.append_data(&mut header, "file", &b"text"[..]).unwrap();
+    header.set_size(0);
+    header.set_entry_type(tar::EntryType::Link);
+    out.append_link(&mut header, "link", "file").unwrap();
+    header.set_entry_type(tar::EntryType::Directory);
+    header.set_mode(0o755);
+    out.append_data(&mut header, "d/", &[][..]).unwrap();
+    out.finish().unwrap();
+    drop(out);
+    let change = move_to(&["file"], "d");
+    open(&tar).change(&change, &Progress::new()).unwrap();
+    let there = contents(&tar, None);
+    assert_eq!(there["links/d/file"], b"text");
+    assert_eq!(there["links/link"], b"text");
 }

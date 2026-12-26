@@ -39,7 +39,8 @@
 | **CAB, DEB, RPM** | Open them, to see or take out what a package for Windows or Linux would install |
 | **GZ, XZ, ZST, BZ2** | Open and make them. Each holds a single file, so there is nothing to add or rename |
 
-Changing means adding, renaming and deleting files without unpacking the archive.
+Changing means adding, renaming, moving and deleting files, and making folders, without unpacking the archive. Anything
+that opens can be converted: a RAR becomes a ZIP, for example.
 
 <table>
 <tr>
@@ -72,8 +73,12 @@ Changing means adding, renaming and deleting files without unpacking the archive
     <li>Change a file from an archive in your usual app and save it. boomzip asks whether to update the archive.</li>
     <li>Extract and compress from the right-click menu.</li>
     <li>Test an archive, and see every damaged file by name.</li>
+    <li>Show the SHA-256 checksum of a file, and compare it with the one from a website.</li>
+    <li>Leave out files by name when you compress, such as <code>*.log</code>.</li>
+    <li>Read the names in old ZIP files that other apps garble.</li>
     <li>Keep tags, comments and attributes in ZIP and TAR files on macOS, and in TAR files on Linux.</li>
     <li>Start more work while other work is still going on.</li>
+    <li>Use everything with the keyboard. Screen readers get every text as well.</li>
   </ul>
 </td>
 </tr>
@@ -122,6 +127,11 @@ boomzip zip --split=100MB photos.zip Photos/
 boomzip add photos.zip more.jpg
 boomzip rename photos.zip Photos/old.jpg new.jpg
 boomzip delete photos.zip Photos/new.jpg
+boomzip mkdir photos.zip Photos/2026
+boomzip move photos.zip Photos/a.jpg Photos/b.jpg Photos/2026
+boomzip convert photos.rar photos.zip
+boomzip checksum photos.zip Photos/a.jpg
+boomzip zip --leave-out='*.log, temp' work.zip Work/
 ```
 
 The program inside the app works as a command too. `boomzip --help` lists the options.

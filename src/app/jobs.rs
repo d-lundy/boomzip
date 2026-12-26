@@ -11,13 +11,14 @@ use std::time::{Duration, Instant};
 use boomzip::{Error, Password, Progress, printable};
 use futures::channel::oneshot;
 use gpui::{
-    App, Context, Div, ElementId, Global, Role, SharedString, Stateful, SystemNotification, Window,
-    div, prelude::*, px,
+    App, Context, Div, ElementId, Global, SharedString, Stateful, SystemNotification, Window, div,
+    prelude::*, px,
 };
 
 use super::look::{CARD_CORNER, Colors, SMALL, STATUS_ICON, button, icon, icon_button};
 use super::sheet::{Answer, Retry};
-use super::view::{Shell, words};
+use super::spoken::{Spoken, words};
+use super::view::Shell;
 use super::{motion, pile};
 use super::{passwords, settings, updates};
 
@@ -25,6 +26,8 @@ use super::{passwords, settings, updates};
 const AT_ONCE: usize = 2;
 /// Work that took longer than this ends with a notification, if the window isn't in front.
 const LONG: Duration = Duration::from_secs(10);
+/// A screen reader says what is going on if it takes longer than this.
+const TOLD: Duration = Duration::from_secs(2);
 
 const SHOW_RESULT: &str = if cfg!(target_os = "macos") {
     "Show in Finder"
@@ -465,10 +468,15 @@ impl Shell {
                     },
                     _ => String::new(),
                 };
+                let name = |what: Stateful<Div>| what.flex_1().min_w_0().truncate();
                 let label = div()
                     .flex()
                     .gap(px(12.0))
-                    .child(div().flex_1().min_w_0().truncate().child(what.clone()))
+                    .child(match job.started.elapsed() > TOLD {
+                        // Not for what is done before it can be said.
+                        true => name(words(("working", id), what.clone()).announced()),
+                        false => name(div().id(("working", id)).child(what.clone())),
+                    })
                     .child(
                         div()
                             .flex_none()
@@ -496,11 +504,7 @@ impl Shell {
                 line.child(icon("done", STATUS_ICON, colors.good))
                     .child(
                         message()
-                            .child(
-                                words(("done", id), what.clone())
-                                    .role(Role::Status)
-                                    .truncate(),
-                            )
+                            .child(words(("done", id), what.clone()).announced().truncate())
                             .children(shown_notes(notes).map(|note| {
                                 words(("notes", id), note)
                                     .text_size(px(SMALL))
@@ -515,7 +519,7 @@ impl Shell {
             }
             State::Failed => line
                 .child(icon("alert", STATUS_ICON, colors.error))
-                .child(message().child(words(("failed", id), what.clone()).role(Role::Alert)))
+                .child(message().child(words(("failed", id), what.clone()).announced_now()))
                 .child(end("Dismiss", cx)),
         }
     }

@@ -116,7 +116,7 @@ impl Shell {
         let options = Options {
             format: settings.format,
             level: settings.level,
-            skip_junk: settings.skip_junk,
+            leave_out: settings.left_out(),
             if_exists: IfExists::Number,
             ..Options::default()
         };
