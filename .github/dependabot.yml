@@ -1,0 +1,16 @@
+# Security fixes come at once, everything else once a month in one pull request per kind.
+# Before merging one that changes Cargo.lock: run scripts/notice.sh on its branch and push NOTICE.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: monthly }
+    commit-message: { prefix: build, include: scope }
+    groups:
+      libraries: { patterns: ["*"] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    commit-message: { prefix: ci, include: scope }
+    groups:
+      actions: { patterns: ["*"] }
