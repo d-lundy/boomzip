@@ -1,8 +1,6 @@
 """boomzip's entries in the right-click menu of GNOME Files."""
 
-import subprocess
-
-from gi.repository import GObject, Nautilus
+from gi.repository import Gio, GObject, Nautilus
 
 ARCHIVES = {
     "application/zip",
@@ -45,5 +43,7 @@ class BoomzipMenu(GObject.GObject, Nautilus.MenuProvider):
 
     def item(self, action, label, paths):
         item = Nautilus.MenuItem(name=f"Boomzip::{action}", label=label)
-        item.connect("activate", lambda _: subprocess.Popen(["boomzip", f"--{action}", *paths]))
+        # Unlike Python's Popen, this also notices when boomzip ends, so no dead process is left.
+        command = ["boomzip", f"--{action}", *paths]
+        item.connect("activate", lambda _: Gio.Subprocess.new(command, Gio.SubprocessFlags.NONE))
         return item

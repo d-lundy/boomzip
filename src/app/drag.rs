@@ -1,14 +1,31 @@
-//! Dragging files out to other programs, where GPUI can't: on Windows, and on Linux with X11.
+//! Dragging files out to other programs, where GPUI can't: on Windows, and on Linux. With
+//! Wayland, GPUI could, but without a picture at the pointer.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui::{App, Bounds, Context, Pixels, Point, Window};
 
 use super::view::Shell;
 
+/// How long after a drag its files are forgotten.
+const FORGET_AFTER: Duration = Duration::from_millis(100);
+
+#[cfg(target_os = "linux")]
+fn incoming() -> Vec<PathBuf> {
+    let list = x11::incoming().unwrap_or_default();
+    let list = String::from_utf8_lossy(&list);
+    list.lines().filter_map(super::file_path).collect()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn incoming() -> Vec<PathBuf> {
+    Vec::new()
+}
+
 /// Whether GPUI leaves this to us.
 fn is_needed(cx: &App) -> bool {
-    cfg!(windows) || cfg!(target_os = "linux") && cx.compositor_name() == "X11"
+    cfg!(windows) || cfg!(target_os = "linux") && matches!(cx.compositor_name(), "X11" | "Wayland")
 }
 
 /// What happens to the drag that is going on.
@@ -22,7 +39,44 @@ pub enum Way {
     Outside,
 }
 
+/// Has to know of the press before a drag begins.
+pub fn follow_mouse<E: gpui::InteractiveElement>(root: E) -> E {
+    #[cfg(target_os = "linux")]
+    let root = root.on_mouse_move(|_, window, cx| {
+        if cx.compositor_name() == "Wayland" {
+            wayland::follow_mouse(window);
+        }
+    });
+    root
+}
+
 impl Shell {
+    /// Reads the files that another program drags over the window. On X11, GPUI takes the first
+    /// form it can read, which may not be the list of files, and only 4 KB of it.
+    pub fn read_incoming(&mut self, cx: &mut Context<Self>) {
+        if self.files.incoming.is_some() || cx.compositor_name() != "X11" {
+            return;
+        }
+        let read = cx.background_executor().spawn(async { incoming() });
+        self.files.incoming = Some(read);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(FORGET_AFTER).await;
+                // The next drag brings other files.
+                let is_there = this.update(cx, |this, cx| {
+                    if !cx.has_active_drag() {
+                        this.files.incoming = None;
+                    }
+                    this.files.incoming.is_some()
+                });
+                if !is_there.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     pub fn is_dragging_out(&self) -> bool {
         self.files.way == Way::Outside
     }
@@ -58,7 +112,6 @@ fn start(
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) {
-    use gpui::{Modifiers, MouseButton, MouseUpEvent, PlatformInput};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     let handle = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw());
@@ -70,13 +123,7 @@ fn start(
     // so nothing of the app may be in use. That is the case between two steps of a task.
     cx.spawn_in(window, async move |this, cx| {
         // The window won't see the button being released.
-        let released = PlatformInput::MouseUp(MouseUpEvent {
-            button: MouseButton::Left,
-            position,
-            modifiers: Modifiers::default(),
-            click_count: 1,
-        });
-        let _ = cx.update(|window, cx| window.dispatch_event(released, cx));
+        let _ = cx.update(|window, cx| window.dispatch_event(released(position), cx));
         shell::drag(handle.hwnd.get(), &paths);
         let _ = this.update(cx, |this, cx| {
             this.files.way = Way::Inside;
@@ -157,20 +204,25 @@ pub mod shell {
 fn start(
     shell: &mut Shell,
     paths: Vec<PathBuf>,
-    _: Point<Pixels>,
+    position: Point<Pixels>,
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    if cx.compositor_name() == "Wayland" {
+        return start_on_wayland(shell, &paths, position, window, cx);
+    }
 
     let handle = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw());
     let Ok(RawWindowHandle::Xcb(handle)) = handle else {
         return;
     };
     shell.files.way = Way::Outside;
+    let picture = shell.files.picture();
     let drag = cx
         .background_executor()
-        .spawn(async move { x11::drag(handle.window.get(), &paths) });
+        .spawn(async move { x11::drag(handle.window.get(), &paths, picture.as_ref()) });
     cx.spawn(async move |this, cx| {
         // Without a connection there is nobody to drop anything on.
         let _ = drag.await;
@@ -178,6 +230,60 @@ fn start(
     })
     .detach();
 }
+
+#[cfg(target_os = "linux")]
+fn start_on_wayland(
+    shell: &mut Shell,
+    paths: &[PathBuf],
+    position: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) {
+    let picture = shell.files.picture();
+    let Ok(mut drag) = wayland::Drag::start(window, paths, picture.as_ref()) else {
+        // Then GPUI does it right after this.
+        shell.files.way = Way::Inside;
+        return;
+    };
+    shell.files.way = Way::Outside;
+    cx.spawn_in(window, async move |this, cx| {
+        // The window won't see the button being released.
+        let _ = cx.update(|window, cx| window.dispatch_event(released(position), cx));
+        // GPUI reads what the compositor sends, but only this app knows what is for the files.
+        while drag.answer() && drag.is_held() {
+            cx.background_executor()
+                .timer(Duration::from_millis(8))
+                .await;
+        }
+        let _ = this.update(cx, |this, cx| {
+            this.files.way = Way::Inside;
+            cx.notify();
+        });
+        // Whoever got them may still ask for the files.
+        while drag.answer() {
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+        }
+        drag.end();
+    })
+    .detach();
+}
+
+/// The left button, which was released somewhere else.
+#[cfg(any(windows, target_os = "linux"))]
+fn released(position: Point<Pixels>) -> gpui::PlatformInput {
+    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+        button: gpui::MouseButton::Left,
+        position,
+        modifiers: gpui::Modifiers::default(),
+        click_count: 1,
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[path = "drag_wayland.rs"]
+pub mod wayland;
 
 #[cfg(target_os = "linux")]
 #[path = "drag_x11.rs"]

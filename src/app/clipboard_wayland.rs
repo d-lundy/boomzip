@@ -4,6 +4,7 @@
 use std::fs::File;
 use std::io::Write;
 use std::mem::ManuallyDrop;
+use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 
 use gpui::Window;
@@ -54,6 +55,13 @@ impl Offer {
         }
         goes_on
     }
+}
+
+/// Gives something to another program, which may take its time, or never read it.
+pub fn send(to: OwnedFd, bytes: Vec<u8>) {
+    std::thread::spawn(move || {
+        let _ = File::from(to).write_all(&bytes);
+    });
 }
 
 pub fn copy(kinds: Kinds, paths: Vec<PathBuf>, window: &Window) -> Result<Offer, String> {
@@ -171,11 +179,7 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for State {
             wl_data_source::Event::Send { mime_type, fd } => {
                 let kind = state.kinds.iter().find(|(kind, _)| *kind == mime_type);
                 if let Some((_, bytes)) = kind {
-                    let bytes = bytes.clone();
-                    // The other program may take its time, or never read it.
-                    std::thread::spawn(move || {
-                        let _ = File::from(fd).write_all(&bytes);
-                    });
+                    send(fd, bytes.clone());
                 }
             }
             wl_data_source::Event::Cancelled if state.source.as_ref() == Some(source) => {

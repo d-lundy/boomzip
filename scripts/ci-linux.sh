@@ -6,12 +6,17 @@ cd "$(dirname "$0")/.."
 sudo apt-get install -y --install-recommends ./dist/*.deb desktop-file-utils >/dev/null
 desktop-file-validate /usr/share/applications/io.github.d-lundy.boomzip.desktop
 # The menu in Nautilus, with what the package recommends: both entries for a ZIP, one for other files.
+# Then clicks on one, with a program that notes what it got in place of boomzip.
 /usr/bin/python3 - <<'END'
+import os
 import sys
+import tempfile
+import time
+
 import gi
 
 gi.require_version("Nautilus", "4.0")
-from gi.repository import Gio
+from gi.repository import Gio, GLib
 
 sys.path.insert(0, "/usr/share/nautilus-python/extensions")
 sys.dont_write_bytecode = True
@@ -37,7 +42,34 @@ def labels(kind):
 
 assert labels("application/zip") == ["Extract with boomzip", "Compress with boomzip"]
 assert labels("text/plain") == ["Compress with boomzip"]
+
+folder = tempfile.mkdtemp()
+with open(f"{folder}/boomzip", "w") as file:
+    file.write(f'#!/bin/sh\nprintf "%s\\n" "$@" >{folder}/got\n')
+os.chmod(f"{folder}/boomzip", 0o755)
+os.environ["PATH"] = f"{folder}:{os.environ['PATH']}"
+menu.get_file_items([File("application/zip")])[0].emit("activate")
+
+
+def children():
+    with open(f"/proc/self/task/{os.getpid()}/children") as file:
+        return file.read().split()
+
+
+end = time.monotonic() + 10
+while (children() or not os.path.exists(f"{folder}/got")) and time.monotonic() < end:
+    GLib.MainContext.default().iteration(False)
+    time.sleep(0.01)
+with open(f"{folder}/got") as file:
+    assert file.read() == "--extract\n/tmp/a b\n"
+assert not children(), "a dead process is left"
 END
+# Remembered passwords, with a real keyring of its own.
+sudo apt-get install -y gnome-keyring dbus-x11 >/dev/null
+XDG_DATA_HOME=$(mktemp -d) dbus-run-session -- sh -ec '
+	echo test | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+	cargo test --locked --features app-tests --lib --bins the_keyring_keeps -- --ignored' | tee /tmp/keyring.txt
+grep -q "the_keyring_keeps_a_password ... ok" /tmp/keyring.txt
 if ldd /usr/bin/boomzip | grep "not found"; then exit 1; fi
 mkdir -p shots
 boomzip zip shots/sample.zip src README.md
@@ -107,3 +139,64 @@ copied=$(sed -n '1s/\r$//;1s|^file://||p' shots/copied.txt)
 test -e "$copied"
 test "$(basename "$copied")" = README.md
 grep -q '/src' shots/copied-first.txt
+
+# Dragging a file out on Wayland, with a real mouse: Sway runs in a window on the virtual screen.
+# The program next to boomzip notes what is dropped on it.
+sudo apt-get install -y xdotool gir1.2-gtk-4.0 >/dev/null
+cat >/tmp/target.py <<'END'
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gtk
+
+
+def dropped(_, files, _x, _y):
+    with open("shots/dropped.txt", "w") as out:
+        out.write("".join(f"{file.get_path()}\n" for file in files.get_files()))
+    return True
+
+
+def start(app):
+    window = Gtk.ApplicationWindow(application=app, title="target")
+    window.set_child(Gtk.Label(label="Drop here"))
+    target = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+    target.connect("drop", dropped)
+    window.add_controller(target)
+    window.present()
+
+
+app = Gtk.Application(application_id="test.target")
+app.connect("activate", start)
+app.run()
+END
+cat >/tmp/drag.sh <<'END'
+set -u
+exec 2>shots/drag.txt
+set -x
+boomzip shots/sample.zip &
+app=$!
+sleep 6
+/usr/bin/python3 /tmp/target.py &
+sleep 4
+swaymsg -t get_tree >shots/tree.json
+# DISPLAY is Sway's own here, so this goes to the screen that Sway is on.
+export DISPLAY=$OUTER
+xdotool mousemove 200 160 sleep 0.3 mousemove 205 165 sleep 0.3 mousedown 1 sleep 0.2
+for step in $(seq 1 30); do xdotool mousemove $((205 + step * 18)) $((165 + step * 6)) sleep 0.03; done
+sleep 1
+grim shots/drag.png
+xdotool mouseup 1
+sleep 2
+grim shots/drag-end.png
+kill -0 $app && echo fine >shots/drag-end.txt
+swaymsg exit
+END
+cat >/tmp/drag-screen.sh <<'END'
+export OUTER=$DISPLAY
+WAYLAND_DISPLAY= WLR_BACKENDS=x11 WLR_RENDERER=pixman timeout 60 sway -c /tmp/drag.conf >shots/drag-sway.txt 2>&1 || true
+END
+printf 'output X11-1 resolution 1000x700\nexec sh /tmp/drag.sh\n' >/tmp/drag.conf
+xvfb-run -a -s "-screen 0 1000x700x24 -noreset" sh /tmp/drag-screen.sh
+cat shots/drag.txt
+test -f shots/drag-end.txt
+test "$(basename "$(cat shots/dropped.txt)")" = README.md

@@ -22,6 +22,7 @@ app = [
     "dep:raw-window-handle",
     "dep:unicode-segmentation",
     "dep:windows",
+    "dep:oo7",
     "dep:wayland-client",
     "dep:x11rb",
 ]
@@ -65,8 +66,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["NSA
 raw-window-handle = { version = "0.6", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# As GPUI has it.
+oo7 = { version = "0.7.3", default-features = false, features = ["async-std", "native_crypto"], optional = true }
 wayland-client = { version = "0.31", optional = true }
-x11rb = { version = "0.14", features = ["allow-unsafe-code"], optional = true }
+x11rb = { version = "0.13", features = ["allow-unsafe-code", "shape"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_SystemServices", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"], optional = true }
@@ -76,7 +79,7 @@ windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storag
 embed-resource = "3"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-x11rb = { version = "0.14", features = ["xtest"] }
+x11rb = { version = "0.13", features = ["xtest"] }
 
 [dev-dependencies]
 proptest = "1"

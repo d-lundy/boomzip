@@ -7,12 +7,14 @@ use std::time::Duration;
 
 use boomzip::{Archive, Error, Existing, Kind, Progress, Selection, printable};
 use gpui::{
-    App, Context, Div, ExternalDragPayload, FileDragPaths, Pixels, Point, Stateful, Window, div,
-    prelude::*, px,
+    App, Context, Div, ExternalDragPayload, FileDragPaths, Pixels, Point, Stateful, Task, Window,
+    div, prelude::*, px,
 };
 
 use super::copies::Copies;
 use super::drag::Way;
+#[cfg(target_os = "linux")]
+use super::drag_picture::{Picture, draw};
 use super::edits::{lock, unlock};
 use super::jobs::{Finished, Locked, Turn};
 use super::look::{Colors, INNER_CORNER, SMALL};
@@ -69,10 +71,20 @@ pub struct Files {
     seen: HashMap<String, PathBuf>,
     reading: Option<Arc<Progress>>,
     dragged: Option<Dragged>,
+    /// The label for the drag that is going on.
+    #[cfg(target_os = "linux")]
+    picture: Option<Arc<Drawing>>,
     pub way: Way,
+    /// What another program drags over the window now.
+    pub incoming: Option<Task<Vec<PathBuf>>>,
 }
 
 impl Files {
+    #[cfg(target_os = "linux")]
+    pub fn picture(&self) -> Option<Picture> {
+        self.picture.as_ref()?.get()
+    }
+
     /// Another archive is shown now.
     pub fn forget(&mut self) {
         *self = Self::default();
@@ -400,7 +412,12 @@ impl Shell {
             cx.new(|_| Label { text, grabbed })
         })
         .external_drag_payload(move |_: &Rows, _, cx: &mut App| {
-            let paths = end.update(cx, |this, _| this.dragged_files()).ok()??;
+            // Otherwise the system has them already, or they were not ready a moment ago.
+            let paths = end.update(cx, |this, _| match this.files.way {
+                Way::Inside => this.dragged_files(),
+                Way::TooEarly | Way::Outside => None,
+            });
+            let paths = paths.ok()??;
             let entries = paths.into_iter().map(|path| {
                 let is_folder = path.is_dir();
                 (path, is_folder)
@@ -432,6 +449,24 @@ impl Shell {
         if let Some(selection) = browser.selection() {
             let archive = browser.archive.clone();
             self.prepare_drag(archive, selection, label.clone(), window, cx);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let colors = Colors::of(window);
+            let scale = window.scale_factor();
+            // Wayland only knows whole numbers. The compositor makes the larger one smaller.
+            let is_whole = cx.compositor_name() == "Wayland";
+            let drawing = Arc::new(Drawing {
+                text: label.clone(),
+                colors: [colors.accent, colors.on_accent],
+                scale: if is_whole { scale.ceil() } else { scale },
+                svg: cx.svg_renderer(),
+                done: OnceLock::new(),
+            });
+            self.files.picture = Some(drawing.clone());
+            // Finding the fonts takes a moment.
+            let draw = async move { drop(drawing.get()) };
+            cx.background_executor().spawn(draw).detach();
         }
         label
     }
@@ -501,6 +536,25 @@ impl Shell {
             copies().dragged(path);
         }
         paths
+    }
+}
+
+/// The label, as the compositor shows it outside of the window.
+#[cfg(target_os = "linux")]
+struct Drawing {
+    text: String,
+    colors: [gpui::Hsla; 2],
+    scale: f32,
+    svg: gpui::SvgRenderer,
+    done: OnceLock<Option<Picture>>,
+}
+
+#[cfg(target_os = "linux")]
+impl Drawing {
+    /// Waits if it is being drawn right now.
+    fn get(&self) -> Option<Picture> {
+        let draw = || draw(&self.text, self.colors, self.scale, &self.svg);
+        self.done.get_or_init(draw).clone()
     }
 }
 

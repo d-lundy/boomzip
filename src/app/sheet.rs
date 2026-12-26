@@ -17,7 +17,7 @@ use super::field::{Edited, Field};
 use super::frame;
 use super::look::{
     CARD_CORNER, CONTROL, Colors, ICON, INNER_CORNER, MARK_CORNER, SMALL, TINY_ICON, TITLE, button,
-    choices, icon, icon_button, text_button,
+    choices, icon, icon_button, text_button, tip,
 };
 use super::passwords::KEEP;
 use super::settings::{self, Settings};
@@ -1112,25 +1112,27 @@ fn note(id: &'static str, text: impl Into<SharedString>, colors: Colors) -> Stat
 fn password_row(field: &Entity<Field>, colors: Colors, cx: &mut Context<Shell>) -> Div {
     let secret = field.read(cx).secret;
     let toggled = field.clone();
-    let (picture, label) = match secret {
+    let look = |secret| match secret {
         true => ("eye", "Show password"),
         false => ("eye-off", "Hide password"),
     };
+    let (picture, label) = look(secret);
+    let shown = field.clone();
     div()
         .flex()
         .items_center()
         .gap(px(8.0))
         .child(div().flex_1().min_w_0().child(field.clone()))
         .child(
-            icon_button("show-password", picture, label, Some(""), colors).on_click(
-                move |_, _, cx| {
+            icon_button("show-password", picture, label, None, colors)
+                .tooltip(move |_, cx| tip(look(shown.read(cx).secret).1, cx))
+                .on_click(move |_, _, cx| {
                     toggled.update(cx, |field, cx| {
                         field.secret = !field.secret;
                         cx.emit(Edited);
                         cx.notify();
                     });
-                },
-            ),
+                }),
         )
 }
 

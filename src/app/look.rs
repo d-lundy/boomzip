@@ -385,6 +385,11 @@ pub fn choices<V: 'static, T: Copy + PartialEq + 'static, const N: usize>(
         }))
 }
 
+/// For a button whose words change with a click. GPUI may show those from before it otherwise.
+pub fn tip(text: &'static str, cx: &mut gpui::App) -> gpui::AnyView {
+    cx.new(|_| Tip(text.into(), "")).into()
+}
+
 /// What a button does, shown when the pointer rests on it.
 struct Tip(SharedString, &'static str);
 

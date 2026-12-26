@@ -262,7 +262,19 @@ impl Shell {
     /// Opens a single archive. Compresses anything else.
     pub fn dropped(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         // On Windows, files that were dragged out can come back.
-        if self.sheet.is_some() || paths.is_empty() || self.is_dragging_out() {
+        if self.sheet.is_some() || self.is_dragging_out() {
+            return;
+        }
+        if let Some(incoming) = self.files.incoming.take() {
+            cx.spawn_in(window, async move |this, cx| {
+                let all = incoming.await;
+                let paths = if all.is_empty() { paths } else { all };
+                let _ = this.update_in(cx, |this, window, cx| this.dropped(paths, window, cx));
+            })
+            .detach();
+            return;
+        }
+        if paths.is_empty() {
             return;
         }
         if let [path] = paths.as_slice()
@@ -1509,14 +1521,18 @@ impl Render for Shell {
             })
             // After a key press, GPUI ignores where the mouse is until it moves, and it doesn't
             // count dragged files as moving. Without this, dropping them would do nothing.
-            .on_drag_move(|drag: &DragMoveEvent<ExternalPaths>, window, cx| {
-                if window.last_input_was_keyboard() {
-                    let moved = PlatformInput::MouseMove(drag.event.clone());
-                    window.defer(cx, |window, cx| {
-                        window.dispatch_event(moved, cx);
-                    });
-                }
-            })
+            .on_drag_move(
+                cx.listener(|this, drag: &DragMoveEvent<ExternalPaths>, window, cx| {
+                    this.read_incoming(cx);
+                    if window.last_input_was_keyboard() {
+                        let moved = PlatformInput::MouseMove(drag.event.clone());
+                        window.defer(cx, |window, cx| {
+                            window.dispatch_event(moved, cx);
+                        });
+                    }
+                }),
+            )
+            .map(super::drag::follow_mouse)
             .on_drag_move(cx.listener(|this, drag: &DragMoveEvent<Rows>, window, cx| {
                 this.drag_moved(drag.event.position, window, cx);
             }))

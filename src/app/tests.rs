@@ -1231,6 +1231,30 @@ fn dragging_a_row_with_the_mouse(cx: &mut TestAppContext) {
     assert!(super::files::copies().was_dragged(&files[0]));
 }
 
+/// On X11, GPUI may bring no files, or only the first ones.
+#[gpui::test]
+fn dropped_files_that_gpui_missed(cx: &mut TestAppContext) {
+    let test = Test::new();
+    let (shell, cx) = window(cx);
+    open(&shell, test.path("s.zip"), cx);
+    let mut drop = |read: Vec<PathBuf>, given: Vec<PathBuf>| {
+        shell.update_in(cx, |s, window, cx| {
+            s.files.incoming = Some(gpui::Task::ready(read));
+            s.dropped(given, window, cx);
+        });
+        cx.run_until_parked();
+        shell.update_in(cx, |s, _, _| {
+            assert!(s.files.incoming.is_none());
+            s.sheet.take().is_some()
+        })
+    };
+    let file = test.path("s.zip").with_file_name("new.txt");
+    std::fs::write(&file, "new").unwrap();
+    assert!(drop(vec![file.clone()], vec![]));
+    assert!(drop(vec![], vec![file]));
+    assert!(!drop(vec![], vec![]));
+}
+
 #[gpui::test]
 fn several_jobs_at_once(cx: &mut TestAppContext) {
     let test = Test::new();

@@ -9,6 +9,8 @@ mod clipboard_wayland;
 mod copies;
 mod default_app;
 mod drag;
+#[cfg(any(test, target_os = "linux"))]
+mod drag_picture;
 mod edits;
 mod field;
 mod files;

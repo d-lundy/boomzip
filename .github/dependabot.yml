@@ -8,6 +8,11 @@ updates:
     commit-message: { prefix: build, include: scope }
     groups:
       libraries: { patterns: ["*"] }
+    # GPUI has these too. With another version, the Linux app would hold both.
+    ignore:
+      - { dependency-name: oo7 }
+      - { dependency-name: wayland-client }
+      - { dependency-name: x11rb }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }

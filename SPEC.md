@@ -105,8 +105,11 @@ A change that breaks a limit needs a decision, not just a note. The package scri
 
 ## Known gaps
 
-- Nobody has used boomzip by hand on a real Linux computer yet. It was tested there on virtual screens with X11 and Sway,
-  not with GNOME or KDE.
+- On Linux, boomzip was tried by hand with GNOME on Wayland only. KDE and Cinnamon were tried by scripts, and none of
+  them with a real graphics card.
+- Where boomzip is made to use X11 on a Wayland desktop, dragging files out failed every time in a test on Ubuntu 26.04
+  with GNOME. Tests on other machines, with KDE and GNOME’s window manager, could not repeat it. boomzip uses Wayland by
+  itself wherever it can.
 - Windows 11 shows the right-click items under "Show more options". The main menu needs a signed package.
 - Nautilus needs the `python3-nautilus` package for its menu. The `.deb` recommends it, so `apt` normally installs it; with
   the `.tar.gz` it has to be installed by hand. Thunar has no menu.

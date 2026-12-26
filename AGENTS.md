@@ -22,6 +22,9 @@ Pull requests that only change texts skip the tests.
 Titles of pull requests and commits follow [Conventional Commits](https://www.conventionalcommits.org), such as
 `feat: open CAB files` or `fix(linux): …`. The pull request's title and text become the commit on `main`. Types: `feat`, `fix`,
 `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`. A `!` before the colon marks a breaking change.
+`oo7`, `wayland-client` and `x11rb` must have the versions that GPUI has. Otherwise the Linux app holds both and gets too
+large. Dependabot leaves them alone, so change them together with GPUI.
+
 To release, set the version in `Cargo.toml`, wait until CI is green, then `gh workflow run Release -f notes="$(cat FILE)"`.
 That builds every file without tests, then makes the tag and the release. The notes live on GitHub, not in the repository.
 
@@ -65,7 +68,8 @@ Colors, sizes and controls follow [docs/design.md](docs/design.md), which boomsh
 | `src/app/updates.rs`, `src/app/install.rs` | what the windows show about updates, and putting one in place |
 | `src/app/files.rs`, `src/app/copies.rs` | opening, previewing and dragging out, through private temporary copies |
 | `src/app/edits.rs` | notices that an opened file was changed in another app, and asks before the archive is left |
-| `src/app/drag.rs`, `src/app/drag_x11.rs` | dragging out where GPUI can't |
+| `src/app/drag.rs`, `src/app/drag_x11.rs`, `src/app/drag_wayland.rs` | dragging out where GPUI can't, or not well enough; on X11 also which files are dragged in |
+| `src/app/drag_picture.rs` | the label at the pointer outside the window, on Linux |
 | `src/app/clipboard.rs`, `src/app/clipboard_wayland.rs` | copying and pasting files; for X11 it is in `drag_x11.rs` |
 | `src/app/frame.rs` | the title bar, and on Windows and Linux the buttons and edges of a window |
 | `src/app/settings_window.rs`, `src/app/default_app.rs` | the settings, and making boomzip the usual app for archives |

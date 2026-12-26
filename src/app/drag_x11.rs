@@ -12,12 +12,17 @@ use std::time::{Duration, Instant};
 
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
+use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{
-    AtomEnum, ClientMessageEvent, ConnectionExt, CreateWindowAux, EventMask, KeyButMask, PropMode,
-    SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, SelectionRequestEvent, Window, WindowClass,
+    AtomEnum, ClientMessageEvent, ClipOrdering, ColormapAlloc, ConfigureWindowAux, ConnectionExt,
+    CreateGCAux, CreateWindowAux, EventMask, ImageFormat, ImageOrder, KeyButMask, PropMode,
+    Rectangle, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, SelectionRequestEvent, StackMode,
+    VisualClass, Window, WindowClass,
 };
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::xcb_ffi::XCBConnection;
+
+use super::super::drag_picture::{LEFT, Picture, TOP};
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -70,6 +75,7 @@ struct Drag<'a> {
     is_waiting: bool,
     is_welcome: bool,
     is_finished: bool,
+    label: Option<Label>,
 }
 
 /// A connection with a window that nobody sees, and the server's time. The window comes last but
@@ -95,7 +101,7 @@ fn connect() -> Result<(XCBConnection, Atoms, Window, Window, u32)> {
 }
 
 /// Returns when the files were dropped somewhere, or not. `own` is the window they come from.
-pub fn drag(own: Window, paths: &[PathBuf]) -> Result<()> {
+pub fn drag(own: Window, paths: &[PathBuf], picture: Option<&Picture>) -> Result<()> {
     let (x, atoms, root, source, time) = connect()?;
     x.set_selection_owner(source, atoms.XdndSelection, time)?;
     let mut drag = Drag {
@@ -109,8 +115,113 @@ pub fn drag(own: Window, paths: &[PathBuf]) -> Result<()> {
         is_waiting: false,
         is_welcome: false,
         is_finished: false,
+        // Without it, the files can be dropped all the same.
+        label: picture.and_then(|picture| Label::new(&x, root, picture).ok()),
     };
     drag.run(own)
+}
+
+/// The picture at the pointer: a window that belongs to no program.
+struct Label {
+    window: Window,
+    /// From the pointer.
+    away: [i32; 2],
+}
+
+impl Label {
+    fn new(x: &XCBConnection, root: Window, picture: &Picture) -> Result<Self> {
+        const DEPTH: u8 = 32;
+        let screen = x.setup().roots.iter().find(|screen| screen.root == root);
+        let mut depths = screen.ok_or("no screen")?.allowed_depths.iter();
+        let depth = depths.find(|depth| depth.depth == DEPTH);
+        let mut visuals = depth.ok_or("nothing transparent")?.visuals.iter();
+        let visual = visuals.find(|v| v.class == VisualClass::TRUE_COLOR && v.red_mask == 0xff0000);
+        let visual = visual.ok_or("other colors")?.visual_id;
+
+        // Only the label itself, without the room between it and the pointer.
+        let away = [LEFT, TOP].map(|length| (length * picture.scale) as i32);
+        let width = u16::try_from(picture.width - away[0])?;
+        let height = u16::try_from(picture.height - away[1])?;
+        let (colors, window) = (x.generate_id()?, x.generate_id()?);
+        x.create_colormap(ColormapAlloc::NONE, colors, root, visual)?;
+        let (image, context) = (x.generate_id()?, x.generate_id()?);
+        x.create_pixmap(DEPTH, image, root, width, height)?;
+        x.create_gc(context, image, &CreateGCAux::new())?;
+        let line = picture.width as usize * 4;
+        let lines = picture.pixels.chunks_exact(line).skip(away[1] as usize);
+        // What isn't round corners, for screens that know no transparency.
+        let mut solid = Vec::new();
+        for (y, line) in (0..).zip(lines) {
+            let line = line[away[0] as usize * 4..].as_chunks().0;
+            let is_solid = |pixel: &[u8; 4]| pixel[3] > 0x7f;
+            if let Some(start) = line.iter().position(is_solid)
+                && let Some(end) = line.iter().rposition(is_solid)
+            {
+                let (start, long) = (i16::try_from(start)?, u16::try_from(end + 1 - start)?);
+                solid.push(Rectangle {
+                    x: start,
+                    y,
+                    width: long,
+                    height: 1,
+                });
+            }
+            // The server may count the other way round.
+            let line: Vec<u8> = line
+                .iter()
+                .flat_map(|pixel| match x.setup().image_byte_order {
+                    ImageOrder::LSB_FIRST => *pixel,
+                    _ => u32::from_le_bytes(*pixel).to_be_bytes(),
+                })
+                .collect();
+            let format = ImageFormat::Z_PIXMAP;
+            x.put_image(format, image, context, width, 1, 0, y, 0, DEPTH, &line)?;
+        }
+        let look = CreateWindowAux::new()
+            .background_pixmap(image)
+            .border_pixel(0)
+            .colormap(colors)
+            .override_redirect(1);
+        let kind = WindowClass::INPUT_OUTPUT;
+        x.create_window(
+            DEPTH, window, root, 0, 0, width, height, 0, kind, visual, &look,
+        )?
+        .check()?;
+        // The mouse goes through it.
+        let (set, order) = (shape::SO::SET, ClipOrdering::UNSORTED);
+        x.shape_rectangles(set, shape::SK::INPUT, order, window, 0, 0, &[])?
+            .check()?;
+        let number = x
+            .setup()
+            .roots
+            .iter()
+            .position(|screen| screen.root == root);
+        let mixer = format!("_NET_WM_CM_S{}", number.unwrap_or(0));
+        let mixer = x.intern_atom(false, mixer.as_bytes())?.reply()?.atom;
+        if x.get_selection_owner(mixer)?.reply()?.owner == x11rb::NONE {
+            let whole = shape::SK::BOUNDING;
+            x.shape_rectangles(set, whole, order, window, 0, 0, &solid)?
+                .check()?;
+        }
+        let names = [
+            b"_NET_WM_WINDOW_TYPE".as_slice(),
+            b"_NET_WM_WINDOW_TYPE_DND",
+        ];
+        let [name, dragged] = names.map(|name| x.intern_atom(false, name));
+        let (name, dragged) = (name?.reply()?.atom, dragged?.reply()?.atom);
+        x.change_property32(PropMode::REPLACE, window, name, AtomEnum::ATOM, &[dragged])?;
+        Ok(Self { window, away })
+    }
+
+    fn show(&self, x: &XCBConnection, pointer: (i16, i16)) -> Result<()> {
+        let place = ConfigureWindowAux::new()
+            .x(i32::from(pointer.0) + self.away[0])
+            .y(i32::from(pointer.1) + self.away[1])
+            .stack_mode(StackMode::ABOVE);
+        x.configure_window(self.window, &place)?;
+        x.map_window(self.window)?;
+        x.flush()?;
+        Ok(())
+    }
 }
 
 /// The files as `text/uri-list`.
@@ -139,6 +250,9 @@ impl Drag<'_> {
             if !pointer.mask.contains(KeyButMask::BUTTON1) {
                 break;
             }
+            if let Some(label) = &self.label {
+                label.show(self.x, (pointer.root_x, pointer.root_y))?;
+            }
             let target = self.find(own)?;
             if target != self.target {
                 self.leave()?;
@@ -156,6 +270,9 @@ impl Drag<'_> {
             sleep(STEP);
         }
 
+        if let Some(label) = self.label.take() {
+            self.x.destroy_window(label.window)?.check()?;
+        }
         let released = Instant::now();
         while self.is_waiting && released.elapsed() < PATIENCE {
             self.answer()?;
@@ -321,6 +438,32 @@ fn give<B: AsRef<[u8]>>(
     Ok(())
 }
 
+/// The files that another program drags over this app, as `text/uri-list`.
+pub fn incoming() -> Result<Vec<u8>> {
+    ask(|atoms| atoms.XdndSelection)
+}
+
+fn ask(selection: fn(&Atoms) -> u32) -> Result<Vec<u8>> {
+    let (x, atoms, _, window, time) = connect()?;
+    let (selection, files) = (selection(&atoms), atoms.Files);
+    x.convert_selection(window, selection, files, files, time)?;
+    x.flush()?;
+    let start = Instant::now();
+    while start.elapsed() < PATIENCE {
+        match x.poll_for_event()? {
+            Some(Event::SelectionNotify(event)) if event.property == x11rb::NONE => break,
+            Some(Event::SelectionNotify(event)) => {
+                let all = u32::MAX / 4;
+                let list = x.get_property(true, window, event.property, files, 0, all)?;
+                return Ok(list.reply()?.value);
+            }
+            Some(_) => {}
+            None => sleep(STEP),
+        }
+    }
+    Err("no files".into())
+}
+
 /// Puts files on the clipboard, in several ways. They stay there until something else is copied
 /// or the app ends.
 pub fn copy(kinds: Vec<(&'static str, Vec<u8>)>) -> Result<()> {
@@ -387,7 +530,16 @@ mod tests {
         };
         fake(MOTION_NOTIFY_EVENT, 0, 20);
         fake(BUTTON_PRESS_EVENT, 1, 0);
-        let dragging = std::thread::spawn(move || drag(own, &["/tmp/file".into()]).unwrap());
+        let dragging = std::thread::spawn(move || {
+            // Blue, and so large that the pointer is over it once the room around it is left out.
+            let picture = Picture {
+                pixels: [0xff, 0, 0, 0xff].repeat(60 * 60),
+                width: 60,
+                height: 60,
+                scale: 1.0,
+            };
+            drag(own, &["/tmp/file".into()], Some(&picture)).unwrap();
+        });
         sleep(Duration::from_millis(100));
         fake(MOTION_NOTIFY_EVENT, 0, 120);
 
@@ -411,6 +563,10 @@ mod tests {
                     assert_eq!(message.window, other, "its own window is left alone");
                     let [source, _, time, ..] = message.data.as_data32();
                     if message.type_ == atoms.XdndPosition {
+                        let format = ImageFormat::Z_PIXMAP;
+                        let image = x.get_image(format, root, 140, 45, 1, 1, !0).unwrap();
+                        let image = image.reply().unwrap().data;
+                        assert_eq!(image[..3], [0xff, 0, 0], "the label is at the pointer");
                         send(source, atoms.XdndStatus, is_welcome.into());
                         fake(BUTTON_RELEASE_EVENT, 1, 0);
                     } else if message.type_ == atoms.XdndDrop {
@@ -467,6 +623,16 @@ mod tests {
         copy(vec![("text/uri-list", b"three".to_vec())]).unwrap();
         assert_eq!(paste(atoms.Files).unwrap(), b"three");
         assert_eq!(paste(AtomEnum::STRING.into()), None);
+        // As a drag that comes in, which may be long.
+        let list: Vec<u8> = (0..50_000).map(|n| b'a' + (n % 26) as u8).collect();
+        copy(vec![
+            ("STRING", b"no".to_vec()),
+            ("text/uri-list", list.clone()),
+        ])
+        .unwrap();
+        assert!(ask(|atoms| atoms.CLIPBOARD).unwrap() == list);
+        copy(vec![("STRING", b"no".to_vec())]).unwrap();
+        assert!(ask(|atoms| atoms.CLIPBOARD).is_err());
     }
 
     #[test]
