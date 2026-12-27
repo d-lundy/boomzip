@@ -237,7 +237,8 @@ fn random_damage() {
         let used = disc.iter().enumerate().filter(|(_, b)| **b != 0);
         used.map(|(at, _)| at).collect::<Vec<_>>()
     });
-    let random = noise(std::process::id().into(), rounds * 64);
+    let seed = std::env::var("FUZZ_SEED").map_or(std::process::id(), |s| s.parse().unwrap());
+    let random = noise(seed.into(), rounds * 64);
     let mut random = random
         .chunks(4)
         .map(|c| u32::from_le_bytes(c.try_into().unwrap()) as usize);
@@ -271,9 +272,10 @@ fn random_damage() {
         if size < 50_000_000
             && let Ok(made) = archive.extract(&to, None, Existing::KeepBoth, &progress)
         {
-            boomzip::remove_tree(&made.path);
+            // It is a file if the damage left only one.
+            boomzip::remove(&made.path).unwrap();
         }
-        assert_eq!(names(&to), [""; 0], "round {round}");
+        assert_eq!(names(&to), [""; 0], "seed {seed}, round {round}");
     }
     assert!(opened > rounds / 10, "only {opened} could be opened");
     let left = fs::read_dir(dir.path()).unwrap().count();
