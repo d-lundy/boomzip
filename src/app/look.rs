@@ -36,6 +36,8 @@ pub struct Colors {
     pub focus: Hsla,
     pub text: Hsla,
     pub quiet: Hsla,
+    /// What an empty field says about itself.
+    pub hint: Hsla,
     pub control: Hsla,
     pub hover: Hsla,
     /// Around what `control` fills, where that alone would be too faint.
@@ -121,6 +123,7 @@ impl Colors {
             focus: color(look.focus),
             text: color(look.text),
             quiet: color(look.quiet),
+            hint: color(look.hint),
             control: color(look.control),
             hover: color(look.hover),
             outline: color(look.outline),
@@ -662,6 +665,7 @@ mod tests {
                     assert!(quiet >= 4.5, "quiet, look {look}, {quiet}");
                     assert!(on(c.focus, fill) >= 3.0, "focus, look {look}");
                 }
+                assert!(on(c.hint, nothing) >= 4.5, "hint, look {look}");
                 assert!(on(c.error, nothing) >= 4.5, "error, look {look}");
                 assert!(on(c.good, nothing) >= 3.0, "good, look {look}");
                 let edge = on(c.edge, nothing);
@@ -670,6 +674,7 @@ mod tests {
                     // Where a button is, where someone is, and what can't be used.
                     let (off, seen) = c.disabled();
                     assert_eq!(seen, 1.0);
+                    assert_ne!(c.hint, c.text, "a hint is not what was typed");
                     for mark in [c.outline, c.chosen, c.mark(c.hover).0, off.text] {
                         let seen = on(mark, nothing);
                         assert!(seen >= 3.0, "mark, look {look}, {seen}");

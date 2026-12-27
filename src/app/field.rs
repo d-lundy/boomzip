@@ -714,7 +714,7 @@ impl Render for Field {
                         div()
                             .absolute()
                             .left(px(space + if self.picture.is_some() { 24.0 } else { 0.0 }))
-                            .text_color(colors.quiet)
+                            .text_color(colors.hint)
                             .child(self.placeholder.clone()),
                     )
                 },
