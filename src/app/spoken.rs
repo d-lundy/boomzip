@@ -54,7 +54,7 @@ impl Spoken for Stateful<Div> {
     }
 }
 
-/// A button that does nothing right now.
+/// A button that does nothing right now. `look::off_if` also shows it.
 pub fn off(button: Stateful<Div>) -> Stateful<Div> {
-    button.opacity(0.4).told(Node::set_disabled)
+    button.told(Node::set_disabled)
 }

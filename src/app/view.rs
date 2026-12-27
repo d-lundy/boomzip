@@ -28,13 +28,14 @@ use super::frame;
 use super::jobs::{Finished, Job, Locked, Turn};
 use super::look::{
     self, BAR, BODY, CARD_CORNER, CONTROL, CORNER, Colors, HERO, ICON, INNER_CORNER, SMALL,
-    SMALL_CONTROL, TINY_ICON, button, empty, family_name, icon, icon_button, text_button, tile,
+    SMALL_CONTROL, TINY_ICON, button, empty, family_name, icon, icon_button, off_if, text_button,
+    tile,
 };
 use super::motion;
 use super::preview::Preview;
 use super::settings::{self, Settings};
 use super::sheet::{Answer, Answers, Retry, Sheet, scroll_hint};
-use super::spoken::{Spoken, off, words, words_as};
+use super::spoken::{Spoken, words, words_as};
 use super::trash::clear_away_after;
 use super::{
     AddFiles, AddFolder, Cancel, CloseWindow, Compress, CompressFolder, Confirm, Convert,
@@ -1027,14 +1028,10 @@ impl Shell {
         let bar = self
             .bar(reaches_right, window, cx)
             .child(frame::on_bar(
-                icon_button(
-                    "leave",
-                    "back",
-                    "Enclosing Folder",
-                    Some(keys("⌘↑", "Alt+Up")),
-                    colors,
-                )
-                .when(at_top, off)
+                off_if(at_top, colors, |colors| {
+                    let keys = Some(keys("⌘↑", "Alt+Up"));
+                    icon_button("leave", "back", "Enclosing Folder", keys, colors)
+                })
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.browse(
                         |b| {
@@ -1208,6 +1205,7 @@ impl Shell {
         let kind = self.menu?;
         // Counts the lines in the order they are added.
         let lines = Cell::new(0);
+        let (fill, on_fill) = colors.mark(colors.hover);
         let next = || &self.menu_lines[lines.replace(lines.get() + 1)];
         let item = |label: &'static str, keys: &'static str, action: Box<dyn Action>| {
             div()
@@ -1223,10 +1221,15 @@ impl Shell {
                 .h(px(MENU_ROW))
                 .items_center()
                 .rounded(px(CORNER))
-                .hover(move |style| style.bg(colors.hover))
-                .focus_visible(move |style| style.bg(colors.hover))
+                .hover(move |style| style.bg(fill).text_color(on_fill.text))
+                .focus_visible(move |style| style.bg(fill).text_color(on_fill.text))
                 .child(label)
-                .child(div().text_color(colors.quiet).child(keys))
+                // In a contrast theme, they have the color of the label, also when it is marked.
+                .child(
+                    div()
+                        .when(!colors.is_theme(), |keys| keys.text_color(colors.quiet))
+                        .child(keys),
+                )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.menu = None;
                     window.focus(&this.focus, cx);

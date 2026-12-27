@@ -12,11 +12,11 @@ use super::default_app::{self, Next, State};
 use super::field::{Edited, Field};
 use super::look::{
     self, BAR, BODY, CARD_CORNER, CONTROL, CORNER, Colors, ICON, SMALL, TITLE, button, choices,
-    icon,
+    icon, off_if,
 };
 use super::settings::{self, Settings};
 use super::sheet::{KINDS, LEAVE_OUT_EXAMPLE, LEVELS, TARS, about, kind};
-use super::spoken::{Spoken, off, words, words_as};
+use super::spoken::{Spoken, words, words_as};
 use super::updates::{self, Stage};
 use super::{CloseWindow, NextControl, PreviousControl, frame};
 
@@ -195,7 +195,12 @@ impl SettingsWindow {
     fn side(&self, colors: Colors, window: &Window, cx: &mut Context<Self>) -> Div {
         let pages = PAGES.map(|(page, name, picture)| {
             let is_on = self.page == page;
-            let color = if is_on { colors.focus } else { colors.quiet };
+            let (fill, on_fill) = colors.mark(colors.control);
+            // The mark of a contrast theme stays under the pointer.
+            let (color, hover) = match is_on {
+                true => (on_fill.focus, colors.mark(colors.hover).0),
+                false => (colors.quiet, colors.hover),
+            };
             div()
                 .id(name)
                 .role(Role::Tab)
@@ -211,10 +216,15 @@ impl SettingsWindow {
                 .rounded(px(CORNER))
                 .border_2()
                 .border_color(gpui::transparent_black())
-                .focus_visible(move |style| style.border_color(colors.focus))
-                .hover(move |style| style.bg(colors.hover))
+                .focus_visible(move |style| match is_on {
+                    true => colors.ring(style, colors.focus),
+                    false => style.border_color(colors.focus),
+                })
+                .hover(move |style| style.bg(hover))
                 .when(is_on, |tab| {
-                    tab.bg(colors.control).font_weight(FontWeight::SEMIBOLD)
+                    tab.bg(fill)
+                        .text_color(on_fill.text)
+                        .font_weight(FontWeight::SEMIBOLD)
                 })
                 .child(icon(picture, ICON, color))
                 .child(name)
@@ -294,12 +304,13 @@ impl SettingsWindow {
                 colors,
             )
             .child(
-                button("clear-recent", "Clear", false, colors)
-                    .aria_label("Clear recent archives")
-                    .when(!has_recent, off)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.change(|settings| settings.recent.clear(), cx);
-                    })),
+                off_if(!has_recent, colors, |colors| {
+                    button("clear-recent", "Clear", false, colors)
+                })
+                .aria_label("Clear recent archives")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.change(|settings| settings.recent.clear(), cx);
+                })),
             )
             .into_any_element(),
             self.version(colors, cx),

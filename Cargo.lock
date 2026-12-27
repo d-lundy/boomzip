@@ -641,8 +641,8 @@ dependencies = [
 
 [[package]]
 name = "boomdesign"
-version = "0.2.0"
-source = "git+https://github.com/d-lundy/boomdesign?tag=v0.2.0#d877b85b95c971c11fb88b7568645602c0e30117"
+version = "0.3.0"
+source = "git+https://github.com/d-lundy/boomdesign?tag=v0.3.0#900f87a3a6e6f7e84e022953d72b33973b1e544a"
 
 [[package]]
 name = "boomzip"
