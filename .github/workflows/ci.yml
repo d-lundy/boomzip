@@ -1,11 +1,13 @@
 # Checks and tests everything on every system, side by side, and tries the packages. Pull requests
 # that only change texts skip that. "CI passed" always reports, because main requires it.
+# A merge only repeats what its pull request tested, so main runs this just to save new libraries.
+# Before a release it is started by hand if main has changed since: gh workflow run CI --ref main
 name: CI
 on:
   pull_request:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**", ".github/workflows/release.yml"]
+    paths: [Cargo.lock, .github/workflows/ci.yml]
   workflow_dispatch:
 permissions:
   contents: read
