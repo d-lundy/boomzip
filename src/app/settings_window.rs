@@ -11,14 +11,13 @@ use gpui::{
 use super::default_app::{self, Next, State};
 use super::field::{Edited, Field};
 use super::look::{
-    self, BAR, BODY, CARD_CORNER, CONTROL, CORNER, Colors, ICON, SMALL, TITLE, button, choices,
-    icon, off_if,
+    self, BODY, CARD_CORNER, CORNER, Colors, ICON, SMALL, TITLE, button, choices, icon, off_if,
 };
 use super::settings::{self, Settings};
 use super::sheet::{KINDS, LEAVE_OUT_EXAMPLE, LEVELS, TARS, about, kind};
 use super::spoken::{Spoken, words, words_as};
 use super::updates::{self, Stage};
-use super::{CloseWindow, NextControl, PreviousControl, frame};
+use super::{CloseWindow, NextControl, PreviousControl, frame, text};
 
 /// The pages, in the order of the list at the side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,7 +210,7 @@ impl SettingsWindow {
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .h(px(CONTROL))
+                .h(px(text::control()))
                 .px(px(6.0))
                 .rounded(px(CORNER))
                 .border_2()
@@ -234,11 +233,11 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(188.0))
+            .w(px(text::fit(188.0, 90.0)))
             .border_r_1()
             .border_color(colors.line)
             .child(frame::bar(
-                div().flex_none().h(px(BAR)),
+                div().flex_none().h(px(text::bar())),
                 [true, false],
                 window,
                 cx,
@@ -256,7 +255,12 @@ impl SettingsWindow {
             )
     }
 
-    fn general(&self, colors: Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn general(
+        &self,
+        colors: Colors,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let settings = settings::get(cx);
         let note = match self.default_app {
             Some(State::Yes) => "They do",
@@ -298,6 +302,21 @@ impl SettingsWindow {
                 this.change(|settings| settings.trash = !settings.trash, cx);
             }))
             .into_any_element(),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(labels("Text size", None, colors))
+                .child(choices(
+                    "Text size",
+                    text::CHOICES,
+                    settings.text,
+                    |this: &mut Self, text, cx| this.change(|s| s.text = text, cx),
+                    colors,
+                    window,
+                    cx,
+                ))
+                .into_any_element(),
             row(
                 "Recent archives",
                 Some("The start screen shows the last five"),
@@ -359,7 +378,7 @@ impl SettingsWindow {
                 about.child(
                     words("version-note", note)
                         .announced()
-                        .text_size(px(SMALL))
+                        .text_size(text::sized(SMALL))
                         .text_color(color),
                 )
             });
@@ -425,6 +444,8 @@ impl SettingsWindow {
                 ))
                 .into_any_element(),
             row("Compression", None, colors)
+                // Below its label if the text is too large for both.
+                .flex_wrap()
                 .child(
                     choices(
                         "Compression",
@@ -436,7 +457,8 @@ impl SettingsWindow {
                         cx,
                     )
                     .flex_none()
-                    .w(px(220.0)),
+                    .w(px(text::fit(220.0, 200.0)))
+                    .max_w_full(),
                 )
                 .into_any_element(),
             switch(
@@ -450,7 +472,14 @@ impl SettingsWindow {
             }))
             .into_any_element(),
             row("Leave out by name", None, colors)
-                .child(div().flex_none().w(px(220.0)).child(self.leave_out.clone()))
+                .flex_wrap()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(text::fit(220.0, 200.0)))
+                        .max_w_full()
+                        .child(self.leave_out.clone()),
+                )
                 .into_any_element(),
             switch(
                 "Hide file names when there is a password",
@@ -473,9 +502,10 @@ impl SettingsWindow {
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        text::follow(cx);
         let colors = Colors::of(window);
         let (rows, help) = match self.page {
-            Page::General => (self.general(colors, cx), None),
+            Page::General => (self.general(colors, window, cx), None),
             Page::Compressing => (
                 self.compressing(colors, window, cx),
                 Some(
@@ -486,12 +516,19 @@ impl Render for SettingsWindow {
         };
         let title = PAGES.iter().find(|(page, ..)| *page == self.page);
         let title = title.map_or("", |(_, name, _)| name);
-        let bar = div().flex().flex_none().items_center().h(px(BAR)).child(
-            words_as(Role::Heading, "title", title)
-                .ml(px(16.0))
-                .text_size(px(TITLE))
-                .font_weight(FontWeight::SEMIBOLD),
-        );
+        let bar = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(text::bar()))
+            .child(
+                words_as(Role::Heading, "title", title)
+                    .ml(px(16.0))
+                    .min_w_0()
+                    .truncate()
+                    .text_size(text::sized(TITLE))
+                    .font_weight(FontWeight::SEMIBOLD),
+            );
         let last = rows.len() - 1;
         let rows = rows.into_iter().zip(&self.rows).enumerate();
         // Each one lies directly in what scrolls, so that it can be scrolled to.
@@ -543,7 +580,7 @@ impl Render for SettingsWindow {
                         words("help", help)
                             .flex_none()
                             .pt(px(12.0))
-                            .text_size(px(SMALL))
+                            .text_size(text::sized(SMALL))
                             .text_color(colors.quiet)
                     })),
             );
@@ -557,7 +594,7 @@ impl Render for SettingsWindow {
             .flex()
             .bg(colors.window)
             .text_color(colors.text)
-            .text_size(px(BODY))
+            .text_size(text::sized(BODY))
             .on_action(cx.listener(|this, _: &NextControl, window, cx| {
                 window.focus_next(cx);
                 this.show_focused_row(window, cx);
@@ -568,7 +605,7 @@ impl Render for SettingsWindow {
             }))
             .child(self.side(colors, window, cx))
             .child(content);
-        frame::around(root, BAR, false, colors, window, cx)
+        frame::around(root, text::bar(), false, colors, window, cx)
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
     }
 }
@@ -580,7 +617,7 @@ fn labels(label: &'static str, note: Option<&'static str>, colors: Colors) -> Di
         .child(words(SharedString::from(format!("label {label}")), label))
         .children(note.map(|note| {
             words(SharedString::from(format!("note {label}")), note)
-                .text_size(px(SMALL))
+                .text_size(text::sized(SMALL))
                 .text_color(colors.quiet)
         }))
 }
@@ -591,7 +628,8 @@ fn row(label: &'static str, note: Option<&'static str>, colors: Colors) -> Div {
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(16.0))
+        .gap_x(px(16.0))
+        .gap_y(px(8.0))
         .child(labels(label, note, colors))
 }
 

@@ -1060,6 +1060,15 @@ fn the_settings_window(cx: &mut TestAppContext) {
     assert!(!of(cx).trash && !of(cx).recent.is_empty());
     keys(cx, "tab");
     press_return(cx);
+    // The arrow keys choose the size of the text.
+    keys(cx, "tab right right");
+    assert_eq!(of(cx).text, super::text::CHOICES[2].0);
+    assert_eq!(
+        super::text::factor(),
+        if cfg!(target_os = "macos") { 1.5 } else { 1.25 }
+    );
+    keys(cx, "left left");
+    assert_eq!((of(cx).text, super::text::factor()), (None, 1.0));
     keys(cx, "tab");
     press_return(cx);
     assert!(of(cx).trash && of(cx).recent.is_empty());
@@ -1948,6 +1957,56 @@ fn the_tools_fit_what_is_selected(cx: &mut TestAppContext) {
     assert_eq!(tools(cx), "Preview Copy");
 }
 
+/// The largest text, in the smallest window and in one with more room.
+#[gpui::test]
+fn everything_fits_with_large_text(cx: &mut TestAppContext) {
+    use super::text::{self, LINE, SMALL_LINE};
+    let test = Test::new();
+    let (shell, cx) = window(cx);
+    open(&shell, test.path("s.zip"), cx);
+    let has = |cx: &mut VisualTestContext, name| cx.debug_bounds(name).is_some();
+    assert!(has(cx, "tool-Add"));
+    cx.update(|window, cx| {
+        settings::change(cx, |s| s.text = Some(225));
+        window.refresh();
+    });
+    let (wide, high) = (500.0, 380.0);
+    cx.simulate_resize(size(px(wide), px(high)));
+    cx.run_until_parked();
+    assert_eq!(text::factor(), 2.25);
+    // The files matter more than the tools, which the menu has as well.
+    assert!(!has(cx, "tool-Add"));
+    for name in ["destination", "extract"] {
+        let at = cx.debug_bounds(name).unwrap();
+        let ends = (
+            at.left() >= px(0.0),
+            at.right() <= px(wide),
+            at.bottom() <= px(high),
+        );
+        assert_eq!(ends, (true, true, true), "{name} at {at:?}");
+        assert_eq!(at.size.height, px(text::control()));
+    }
+    // A click finds the row that is drawn there.
+    let row = |i: f32| text::fit(ROW, LINE) * (i + 0.5);
+    let top = text::bar() + text::fit(HEAD, SMALL_LINE);
+    cx.simulate_click(point(px(200.0), px(top + row(1.0))), Default::default());
+    let selected = shell.read_with(cx, |s, _| {
+        let browser = s.browser.as_ref().unwrap();
+        (0..INSIDE.len())
+            .map(|i| browser.is_selected(i))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(selected, [false, true, false]);
+
+    cx.simulate_resize(size(px(1300.0), px(800.0)));
+    cx.run_until_parked();
+    let tool = cx.debug_bounds("tool-Delete").unwrap();
+    assert!(tool.size.height == px(text::control()) && tool.right() <= px(1300.0));
+    let bottom = cx.debug_bounds("extract").unwrap().bottom();
+    assert!(bottom <= px(800.0) && bottom > px(700.0));
+    spoken(cx);
+}
+
 #[gpui::test]
 fn the_destination_can_be_changed(cx: &mut TestAppContext) {
     let test = Test::new();
@@ -2125,6 +2184,9 @@ fn picture() {
     let area = size(px(width.parse().unwrap()), px(height.parse().unwrap()));
     let recent = std::env::var_os("BOOMZIP_RECENT").unwrap_or_default();
     cx.update(|cx| settings::change(cx, |s| s.recent = std::env::split_paths(&recent).collect()));
+    let text = std::env::var("BOOMZIP_TEXT").ok();
+    let text = text.map(|percent| percent.parse().unwrap());
+    cx.update(|cx| settings::change(cx, |s| s.text = text));
     let like = std::env::var("BOOMZIP_LIKE").unwrap_or_default();
     super::frame::PRETEND.set(match like.as_str() {
         "windows" => Some("windows"),

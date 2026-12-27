@@ -14,7 +14,7 @@ use super::look::{Colors, SMALL, STATUS_ICON, button, icon, icon_button, text_bu
 use super::settings;
 use super::spoken::{Spoken, words};
 use super::view::Shell;
-use super::{files, motion, pile};
+use super::{files, motion, pile, text};
 
 const DAY: u64 = 24 * 60 * 60;
 
@@ -279,7 +279,7 @@ pub fn message(colors: Colors, cx: &App) -> Option<AnyElement> {
             .child(words("update-text", what).announced())
             .children(note.map(|note| {
                 words("update-note", note)
-                    .text_size(px(SMALL))
+                    .text_size(text::sized(SMALL))
                     .text_color(colors.quiet)
             }))
     };

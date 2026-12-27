@@ -12,8 +12,8 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::SelectAll;
-use super::look::{CONTROL, CORNER, Colors, ICON, icon};
+use super::look::{CORNER, Colors, ICON, icon};
+use super::{SelectAll, text};
 
 actions!(
     field,
@@ -613,14 +613,14 @@ impl Render for Field {
             .cursor(CursorStyle::IBeam)
             .flex()
             .items_center()
-            .h(px(CONTROL))
+            .h(px(text::control()))
             .w_full()
             .px(px(space))
             .rounded(px(CORNER))
             .border(px(line))
             .border_color(if focused { colors.focus } else { colors.edge })
             .bg(colors.list)
-            .line_height(px(18.0))
+            .line_height(px(text::fit(18.0, 18.0)))
             .on_action(cx.listener(|this, _: &Left, _, cx| {
                 let at = match this.selected.is_empty() {
                     true => this.before(this.cursor()),

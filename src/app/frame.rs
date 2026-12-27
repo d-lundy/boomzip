@@ -73,7 +73,24 @@ pub fn options(
         true => px(2.0 * SHADOW),
         false => px(0.0),
     };
-    let [wanted, least] = [wanted, least].map(|s| size(s.width + around, s.height + around));
+    // Larger text needs more room, but the screen may not have it.
+    super::text::follow(cx);
+    let factor = super::text::factor();
+    let screen = cx
+        .primary_display()
+        .map(|screen| screen.visible_bounds().size);
+    let grow = |usual: Size<Pixels>, most: f32| {
+        let fit = |usual: Pixels, screen: Option<Pixels>| match screen {
+            Some(screen) => (usual * factor).min(screen * most).max(usual),
+            None => usual * factor,
+        };
+        size(
+            fit(usual.width, screen.map(|s| s.width)),
+            fit(usual.height, screen.map(|s| s.height)),
+        )
+    };
+    let [wanted, least] =
+        [grow(wanted, 0.9), grow(least, 0.6)].map(|s| size(s.width + around, s.height + around));
     let area = Bounds::centered(None, wanted, cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(area)),

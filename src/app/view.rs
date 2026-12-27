@@ -27,7 +27,7 @@ use super::files::{Files, Rows};
 use super::frame;
 use super::jobs::{Finished, Job, Locked, Turn};
 use super::look::{
-    self, BAR, BODY, CARD_CORNER, CONTROL, CORNER, Colors, HERO, ICON, INNER_CORNER, SMALL,
+    self, BODY, CARD_CORNER, CONTROL, CORNER, Colors, HERO, ICON, INNER_CORNER, SMALL,
     SMALL_CONTROL, TINY_ICON, button, empty, family_name, icon, icon_button, off_if, text_button,
     tile,
 };
@@ -36,6 +36,7 @@ use super::preview::Preview;
 use super::settings::{self, Settings};
 use super::sheet::{Answer, Answers, Retry, Sheet, scroll_hint};
 use super::spoken::{Spoken, words, words_as};
+use super::text::{self, LINE, SMALL_LINE};
 use super::trash::clear_away_after;
 use super::{
     AddFiles, AddFolder, Cancel, CloseWindow, Compress, CompressFolder, Confirm, Convert,
@@ -65,6 +66,16 @@ const ROOM_FOR_WORDS: f32 = 560.0;
 const IS_MAC: bool = cfg!(target_os = "macos");
 
 pub const MENU_ROW: f32 = 28.0;
+
+/// How high a row of the list is now.
+fn row_height() -> f32 {
+    text::fit(ROW, LINE)
+}
+
+/// How wide a column is now that usually has this width.
+fn column(usual: f32) -> f32 {
+    text::fit(usual, usual - 12.0)
+}
 
 /// How a shortcut is written on this system.
 const fn keys(mac: &'static str, other: &'static str) -> &'static str {
@@ -758,7 +769,7 @@ impl Shell {
             .flex_none()
             .items_center()
             .gap(px(4.0))
-            .h(px(BAR));
+            .h(px(text::bar()));
         frame::bar(bar, [true, reaches_right], window, cx)
     }
 
@@ -785,7 +796,9 @@ impl Shell {
             .flex()
             .flex_col()
             .flex_1()
-            .min_h(px(264.0))
+            // As high as what is in it, at least.
+            .px(px(16.0))
+            .py(px(20.0))
             .items_center()
             .justify_center()
             .gap(px(8.0))
@@ -807,7 +820,8 @@ impl Shell {
                         "Drop files or an archive here"
                     },
                 )
-                .text_size(px(HERO))
+                .text_size(text::sized(HERO))
+                .text_center()
                 .font_weight(FontWeight::SEMIBOLD),
             )
             .child(
@@ -815,11 +829,14 @@ impl Shell {
                     "formats",
                     "Opens ZIP, 7z, RAR, TAR and more. Anything else gets compressed.",
                 )
+                .text_center()
                 .text_color(colors.quiet),
             )
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
+                    .justify_center()
                     .gap(px(8.0))
                     .mt(px(16.0))
                     .child(
@@ -876,7 +893,7 @@ impl Shell {
                 .flex_none()
                 .items_center()
                 .gap(px(8.0))
-                .h(px(ROW))
+                .h(px(row_height()))
                 .px(px(6.0))
                 .rounded(px(CORNER))
                 .border_2()
@@ -890,7 +907,7 @@ impl Shell {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(SMALL))
+                        .text_size(text::sized(SMALL))
                         .text_color(colors.quiet)
                         .child(place),
                 )
@@ -915,8 +932,8 @@ impl Shell {
                     .justify_between()
                     .pl(px(8.0))
                     .pr(px(2.0))
-                    .h(px(SMALL_CONTROL))
-                    .text_size(px(SMALL))
+                    .h(px(text::fit(SMALL_CONTROL, SMALL_LINE)))
+                    .text_size(text::sized(SMALL))
                     .text_color(colors.quiet)
                     .child(words("recent-title", "Recent").font_weight(FontWeight::MEDIUM))
                     .child(
@@ -941,7 +958,7 @@ impl Shell {
             at += 1;
         }
         // The name of the shown folder matters most. The button before it leads back.
-        if width < 620.0 {
+        if width / text::factor() < 620.0 {
             parts.drain(..parts.len() - 1);
         }
         // In a deep folder, the ones in the middle are left out.
@@ -1016,6 +1033,9 @@ impl Shell {
     ) -> Stateful<Div> {
         let can_change = self.can_change();
         let selected = browser.selected();
+        let has_words = width / text::factor() >= ROOM_FOR_WORDS;
+        // Icons alone don't grow.
+        let grown = if has_words { text::fit(0.0, LINE) } else { 0.0 };
         let tool = |picture,
                     name: &'static str,
                     [label, keys]: [&'static str; 2],
@@ -1023,7 +1043,6 @@ impl Shell {
             let is_on = name == "Preview" && self.preview_is_shown();
             let (fill, on_fill) = colors.mark(colors.selected);
             let colors = if is_on { on_fill } else { colors };
-            let has_words = width >= ROOM_FOR_WORDS;
             // A tooltip that only repeats the words is of no use.
             let tip = (!has_words || !keys.is_empty()).then_some(keys);
             icon_button(name, picture, label, tip, colors)
@@ -1033,7 +1052,11 @@ impl Shell {
                 })
                 .when(is_on, |tool| tool.bg(fill).text_color(colors.text))
                 .when(has_words, |tool| {
-                    tool.w_auto().px(px(6.0)).gap(px(6.0)).child(name)
+                    tool.w_auto()
+                        .h(px(text::control()))
+                        .px(px(6.0))
+                        .gap(px(6.0))
+                        .child(name)
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     // The keys go on in the list.
@@ -1049,7 +1072,7 @@ impl Shell {
             .flex_none()
             .items_start()
             .gap(px(4.0))
-            .h(px(TOOLS))
+            .h(px(TOOLS + grown))
             // Lines the icons up with everything else.
             .px(px(EDGE))
             .when(can_change, |row| {
@@ -1063,7 +1086,7 @@ impl Shell {
                             .w(px(1.0))
                             .h(px(16.0))
                             .mx(px(4.0))
-                            .my(px(8.0))
+                            .my(px(8.0 + grown / 2.0))
                             .bg(colors.line),
                     )
             });
@@ -1113,11 +1136,17 @@ impl Shell {
             true => "Nothing found",
             false => "This folder is empty",
         };
+        // Larger names need more room, but not every name is long.
+        let for_names = |others: f32| width - 2.0 * EDGE - text::fit(others, others);
         let room = Room {
-            kind: width >= 680.0,
-            time: width >= 520.0,
+            kind: for_names(KIND_WIDTH + SIZE_WIDTH + TIME_WIDTH) >= text::fit(356.0, 178.0),
+            time: for_names(SIZE_WIDTH + TIME_WIDTH) >= text::fit(272.0, 136.0),
         };
         let list_width = width;
+        // With very large text in a small window, the files matter more. The menu has the tools too.
+        let others = text::bar() + TOOLS + text::fit(HEAD + 60.0, 3.0 * SMALL_LINE);
+        let height = f32::from(frame::inside(window).height);
+        let has_tools = height - others >= 3.0 * row_height();
         // The buttons of the window need some of the bar.
         let width = match reaches_right {
             true => width - f32::from(frame::all_taken(window, cx)),
@@ -1145,7 +1174,10 @@ impl Shell {
             .child(
                 frame::on_bar(div())
                     .key_context("Search")
-                    .w(px(if width < 600.0 { 140.0 } else { 200.0 }))
+                    .w(px(match width / text::factor() < 600.0 {
+                        true => 140.0,
+                        false => text::fit(200.0, 160.0),
+                    }))
                     .flex_none()
                     .mr(px(4.0))
                     // Selecting text must not move the window.
@@ -1158,21 +1190,24 @@ impl Shell {
             .flex()
             .flex_none()
             .items_center()
-            .h(px(HEAD))
+            .h(px(text::fit(HEAD, SMALL_LINE)))
             // Lines up with the names in the rows.
             .pl(px(EDGE + 2.0))
             .pr(px(EDGE + 2.0))
             .bg(colors.list)
-            .text_size(px(SMALL))
+            .text_size(text::sized(SMALL))
             .text_color(colors.quiet)
             .child(head(Column::Name, "Name", browser.sort, colors, cx).flex_1())
             .when(room.kind, |heads| {
-                heads.child(head(Column::Kind, "Kind", browser.sort, colors, cx).w(px(KIND_WIDTH)))
+                heads.child(
+                    head(Column::Kind, "Kind", browser.sort, colors, cx).w(px(column(KIND_WIDTH))),
+                )
             })
-            .child(head(Column::Size, "Size", browser.sort, colors, cx).w(px(SIZE_WIDTH)))
+            .child(head(Column::Size, "Size", browser.sort, colors, cx).w(px(column(SIZE_WIDTH))))
             .when(room.time, |heads| {
                 heads.child(
-                    head(Column::Modified, "Modified", browser.sort, colors, cx).w(px(TIME_WIDTH)),
+                    head(Column::Modified, "Modified", browser.sort, colors, cx)
+                        .w(px(column(TIME_WIDTH))),
                 )
             });
 
@@ -1273,7 +1308,9 @@ impl Shell {
             .flex()
             .flex_col()
             .child(bar)
-            .child(self.tools(browser, list_width, colors, cx))
+            .when(has_tools, |all| {
+                all.child(self.tools(browser, list_width, colors, cx))
+            })
             .child(heads)
             .child(list)
             .into_any_element()
@@ -1304,7 +1341,7 @@ impl Shell {
                 .justify_between()
                 .gap(px(24.0))
                 .px(px(12.0))
-                .h(px(MENU_ROW))
+                .h(px(text::fit(MENU_ROW, LINE)))
                 .items_center()
                 .rounded(px(CORNER))
                 .hover(move |style| style.bg(fill).text_color(on_fill.text))
@@ -1330,9 +1367,10 @@ impl Shell {
             .key_context("Menu")
             .track_focus(&self.menu_focus)
             .occlude()
-            .w(px(280.0))
+            .w(px(text::fit(280.0, 240.0)))
+            .max_w(frame::inside(window).width - px(2.0 * EDGE))
             // Scrolls in a small window.
-            .max_h(frame::inside(window).height - px(BAR))
+            .max_h(frame::inside(window).height - px(text::bar()))
             .overflow_y_scroll()
             .track_scroll(&self.menu_scroll)
             .p(px(4.0))
@@ -1464,7 +1502,7 @@ impl Shell {
             });
         let menu = div()
             .absolute()
-            .top(px(BAR - 6.0))
+            .top(px(text::bar() - 6.0))
             .right(px(EDGE))
             .child(motion::rise(
                 div().child(menu).child(hint()),
@@ -1478,7 +1516,7 @@ impl Shell {
     fn scroll_mark(&self, count: usize, colors: Colors) -> Option<Div> {
         let state = self.scroll.0.borrow();
         let shown = f32::from(state.base_handle.bounds().size.height);
-        let all = count as f32 * ROW;
+        let all = count as f32 * row_height();
         if shown <= 0.0 || all <= shown {
             return None;
         }
@@ -1616,72 +1654,90 @@ impl Shell {
                 .child(div().size(px(8.0)).rounded_full().bg(colors.paint(family)))
                 .child(label)
         });
-        div()
+        let room = width / text::factor();
+        let summary = words("summary", summary)
+            .truncate()
+            .font_weight(FontWeight::MEDIUM);
+        let bar = div()
             .relative()
             .flex()
             .flex_none()
-            .items_center()
             .gap(px(8.0))
-            .h(px(60.0))
             .px(px(16.0))
-            .pt(px(4.0))
-            .child(makeup)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        words("summary", summary)
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .text_size(px(SMALL))
-                            .text_color(colors.quiet)
-                            .when(is_locked, |about| {
-                                about.child(icon("lock", TINY_ICON, colors.quiet))
-                            })
-                            .child(words("about", about).min_w_0().truncate())
-                            .when(width >= 760.0, |about| {
-                                about.child(
-                                    div()
-                                        .flex()
-                                        .flex_none()
-                                        .gap(px(12.0))
-                                        .ml(px(12.0))
-                                        .children(legend),
-                                )
-                            }),
-                    ),
-            )
-            .when(width >= 620.0, |bar| {
+            .child(makeup);
+        // With very large text, what is selected goes above the buttons.
+        let is_narrow = room < 400.0;
+        let bar = match is_narrow {
+            true => bar.flex_col().pt(px(12.0)).pb(px(8.0)).child(summary),
+            false => bar
+                .items_center()
+                .h(px(text::fit(60.0, LINE + SMALL_LINE)))
+                .pt(px(4.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(summary)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .text_size(text::sized(SMALL))
+                                .text_color(colors.quiet)
+                                .when(is_locked, |about| {
+                                    about.child(icon("lock", TINY_ICON, colors.quiet))
+                                })
+                                .child(words("about", about).min_w_0().truncate())
+                                .when(room >= 760.0, |about| {
+                                    about.child(
+                                        div()
+                                            .flex()
+                                            .flex_none()
+                                            .gap(px(12.0))
+                                            .ml(px(12.0))
+                                            .children(legend),
+                                    )
+                                }),
+                        ),
+                ),
+        };
+        let buttons = div()
+            .flex()
+            // A long name of a folder gives way.
+            .min_w_0()
+            .items_center()
+            .justify_end()
+            .gap(px(8.0))
+            .when(room >= 620.0, |bar| {
                 bar.child(div().text_color(colors.quiet).child("Extract to"))
             })
             .child(
-                folder_button("destination", "Extract to", &place, colors).on_click(
-                    cx.listener(|this, _, window, cx| this.change_destination(window, cx)),
-                ),
+                folder_button("destination", "Extract to", &place, colors)
+                    .debug_selector(|| "destination".into())
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.change_destination(window, cx)),
+                    ),
             )
             .child(
                 button("extract", extract, true, colors)
+                    .debug_selector(|| "extract".into())
                     .on_click(cx.listener(|this, _, window, cx| this.extract(None, window, cx))),
-            )
+            );
+        bar.child(buttons)
     }
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::of(window);
+        text::follow(cx);
         let width = f32::from(frame::inside(window).width);
         // Next to the list if there is room, otherwise over it.
-        let is_beside = width >= ROOM_FOR_PREVIEW && self.preview_is_shown();
+        let is_beside = width / text::factor() >= ROOM_FOR_PREVIEW && self.preview_is_shown();
         let list_width = if is_beside { width * 0.55 } else { width };
         let main = match &self.browser {
             _ if self.quick => div().into_any_element(),
@@ -1698,7 +1754,7 @@ impl Render for Shell {
             .bg(colors.window)
             .when(self.quick, |root| root.justify_center())
             .text_color(colors.text)
-            .text_size(px(BODY))
+            .text_size(text::sized(BODY))
             .on_action(cx.listener(|this, _: &Cancel, window, cx| this.cancel(window, cx)))
             .on_action(
                 cx.listener(|this, _: &Confirm, window, cx| match this.sheet {
@@ -1773,7 +1829,7 @@ impl Render for Shell {
             )
             .children(self.menu(colors, window, cx))
             .children(self.sheet(colors, window, cx));
-        let height = if self.quick { CONTROL } else { BAR };
+        let height = if self.quick { CONTROL } else { text::bar() };
         frame::around(root, height, self.sheet.is_some(), colors, window, cx)
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
     }
@@ -1919,7 +1975,7 @@ fn line(
         })
         .aria_selected(state.is_selected)
         .w_full()
-        .h(px(ROW))
+        .h(px(row_height()))
         .px(px(EDGE))
         .py(px(1.0))
         .child(
@@ -1956,7 +2012,7 @@ fn line(
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(SMALL))
+                                    .text_size(text::sized(SMALL))
                                     .text_color(on_row.quiet)
                                     .child(place),
                             )
@@ -1974,11 +2030,11 @@ fn line(
 
 fn cell(width: f32, text: String, colors: Colors) -> Div {
     div()
-        .w(px(width))
+        .w(px(column(width)))
         .px(px(6.0))
         .flex_none()
         .text_right()
-        .text_size(px(SMALL))
+        .text_size(text::sized(SMALL))
         .text_color(colors.quiet)
         .whitespace_nowrap()
         .child(text)
@@ -1990,7 +2046,7 @@ pub fn folder_button(id: &'static str, what: &str, place: &str, colors: Colors) 
         .aria_label(format!("{what} {place}. Change folder"))
         .flex_shrink_1()
         .min_w(px(90.0))
-        .max_w(px(230.0))
+        .max_w(px(text::fit(230.0, 180.0)))
         .gap(px(8.0))
         .child(icon("folder", ICON, colors.face(Kind::Folder, "").1))
         .child(div().min_w_0().truncate().child(place.to_owned()))

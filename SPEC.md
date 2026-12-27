@@ -56,6 +56,9 @@ What boomzip makes has to open in the standard tools: 7-Zip, `unzip`, `tar`, `gz
   in every state of the window that they reach.
 - Text has a contrast of at least 4.5, and signs and rings of at least 3, in both looks and in the contrast
   themes of Windows 11. The tests check it.
+- Text is as large as Windows or GNOME say, up to 225%, and changes at once. "Text size" in the settings overrides that, and is
+  the only way on macOS, which doesn't tell apps its text size. Rows, buttons and columns grow with their text; icons and
+  spaces don't. Without room, the least important things go first: shares of file types, columns, the words of the tools.
 - With a contrast theme of Windows, boomzip uses the colors of that theme, and follows at once when it changes. Buttons get an
   outline, and what is marked or open has the theme's highlight.
 - Color never says something alone, and nothing moves if the system asks for less motion.
@@ -143,7 +146,7 @@ A change that breaks a limit needs a decision, not just a note. The package scri
 - The first preview in a large solid archive can take a while. To reach one file, a solid RAR, a compressed TAR or an RPM must
   be read from the start, and a 7z or CAB from the start of the block that holds the file.
 - What screen readers get is tested, but nobody has used boomzip with VoiceOver, Narrator or Orca for real work yet.
-- Text has one size. boomzip follows the scale of the screen, but not the systems' settings for larger text alone.
+- Nobody has tried yet whether boomzip finds the text size of KDE. "Text size" in the settings works there too.
 
 ## Next
 

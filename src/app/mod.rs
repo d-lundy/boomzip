@@ -39,6 +39,7 @@ mod sheet;
 mod spoken;
 #[cfg(all(test, feature = "app-tests"))]
 mod tests;
+mod text;
 mod trash;
 mod updates;
 mod view;
@@ -261,6 +262,9 @@ fn set_up(cx: &mut App) {
         cx.bind_keys([KeyBinding::new("alt-up", LeaveFolder, None)]);
     }
     set_up_field(cx);
+    // GPUI tells this on Linux. On Windows, `contrast::follow` hears of it.
+    cx.on_text_scale_factor_change(App::refresh_windows)
+        .detach();
     cx.on_action(|_: &NewWindow, cx| open_window(None, cx));
     cx.on_action(|_: &OpenSettings, cx| cx.defer(settings_window::open));
     cx.on_action(|_: &LookForUpdates, cx| {

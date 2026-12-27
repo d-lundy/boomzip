@@ -10,10 +10,10 @@ use gpui::{
     font, prelude::*, px, uniform_list,
 };
 
-use super::frame;
-use super::look::{BAR, Colors, SMALL, button, empty, icon_button};
+use super::look::{Colors, SMALL, button, empty, icon_button};
 use super::spoken::{Spoken, words};
 use super::view::Shell;
+use super::{frame, text};
 
 /// How much of a long text is shown.
 const MOST_TEXT: u64 = 1 << 20;
@@ -180,7 +180,7 @@ impl Shell {
                     shown
                         .map(|(i, line)| {
                             words(("line", i), line)
-                                .h(px(18.0))
+                                .h(px(text::fit(18.0, 18.0)))
                                 .px(px(16.0))
                                 .whitespace_nowrap()
                         })
@@ -192,7 +192,7 @@ impl Shell {
             .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
             .size_full()
             .font(mono)
-            .text_size(px(SMALL))
+            .text_size(text::sized(SMALL))
             .into_any_element(),
             // Quick Look shows these. Leaving out GPUI's decoders saves almost 1 MB.
             #[cfg(target_os = "macos")]
@@ -228,7 +228,7 @@ impl Shell {
             .flex_none()
             .items_center()
             .gap(px(8.0))
-            .h(px(BAR));
+            .h(px(text::bar()));
         let is_whole = width.is_none();
         let bar = frame::bar(bar, [is_whole, true], window, cx);
         let bar = frame::round_top(bar, is_whole, window)
@@ -250,7 +250,7 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(SMALL))
+                    .text_size(text::sized(SMALL))
                     .text_color(colors.quiet),
             )
             .child(

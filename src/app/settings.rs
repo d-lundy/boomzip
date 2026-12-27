@@ -21,6 +21,8 @@ pub struct Settings {
     /// seconds since 1970.
     pub updates: Option<bool>,
     pub looked: Option<u64>,
+    /// How large text is, in percent. Without it, as large as the system says.
+    pub text: Option<u16>,
     /// The archives that were opened last, newest first.
     pub recent: Vec<PathBuf>,
     /// Size of the parts. Only for one time, like the next one.
@@ -58,6 +60,10 @@ impl Settings {
                 "leave_out" => all.leave_out = value.into(),
                 "trash" => all.trash = value == "yes",
                 "updates" => all.updates = Some(value == "yes"),
+                "text" => {
+                    let mut known = super::text::CHOICES.iter().filter_map(|(size, _)| *size);
+                    all.text = known.find(|size| size.to_string() == value);
+                }
                 "looked" => all.looked = value.parse().ok(),
                 "has_passwords" => all.has_passwords = value == "yes",
                 "recent" if all.recent.len() < MOST_RECENT => all.recent.push(value.into()),
@@ -95,6 +101,9 @@ impl Settings {
         );
         if let Some(updates) = self.updates {
             text.push_str(&format!("updates={}\n", yes(updates)));
+        }
+        if let Some(percent) = self.text {
+            text.push_str(&format!("text={percent}\n"));
         }
         if let Some(looked) = self.looked {
             text.push_str(&format!("looked={looked}\n"));
@@ -182,6 +191,7 @@ mod tests {
                     has_passwords: true,
                     updates: Some(true),
                     looked: Some(1_800_000_000),
+                    text: Some(150),
                     recent: vec!["/a = b/c.zip".into(), "/é.7z".into()],
                     ..Settings::default()
                 };

@@ -19,7 +19,7 @@ use super::look::{CARD_CORNER, Colors, SMALL, STATUS_ICON, button, icon, icon_bu
 use super::sheet::{Answer, Retry};
 use super::spoken::{Spoken, words};
 use super::view::Shell;
-use super::{motion, pile};
+use super::{motion, pile, text};
 use super::{passwords, settings, updates};
 
 /// How many big jobs work at the same time, in all windows together.
@@ -480,7 +480,7 @@ impl Shell {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(SMALL))
+                            .text_size(text::sized(SMALL))
                             .text_color(colors.quiet)
                             .child(how_far),
                     );
@@ -507,7 +507,7 @@ impl Shell {
                             .child(words(("done", id), what.clone()).announced().truncate())
                             .children(shown_notes(notes).map(|note| {
                                 words(("notes", id), note)
-                                    .text_size(px(SMALL))
+                                    .text_size(text::sized(SMALL))
                                     .text_color(colors.quiet)
                             })),
                     )

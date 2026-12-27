@@ -12,6 +12,7 @@ use gpui::{
 use boomzip::Kind;
 
 use super::spoken::off;
+use super::text::{self, LINE, SMALL_LINE};
 
 pub use boomdesign::{
     BAR, BODY, CARD_CORNER, CONTROL, CORNER, EMPTY_ICON, HERO, ICON, INNER_CORNER, MARK_CORNER,
@@ -363,7 +364,7 @@ pub fn button(
         .flex_none()
         .items_center()
         .justify_center()
-        .h(px(CONTROL))
+        .h(px(text::control()))
         .px(px(12.0))
         .rounded(px(CORNER))
         .font_weight(FontWeight::MEDIUM)
@@ -457,7 +458,7 @@ pub fn text_button(
         .flex_none()
         .items_center()
         .gap(px(4.0))
-        .h(px(SMALL_CONTROL))
+        .h(px(text::fit(SMALL_CONTROL, SMALL_LINE)))
         .px(px(4.0))
         .rounded(px(INNER_CORNER))
         .border_2()
@@ -520,7 +521,7 @@ pub fn choices<V: 'static, T: Copy + PartialEq + 'static, const N: usize>(
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .h(px(26.0))
+                .h(px(text::fit(26.0, LINE)))
                 .rounded(px(INNER_CORNER))
                 .when(on, |choice| {
                     choice
@@ -572,7 +573,7 @@ impl Render for Tip {
                 .border_color(colors.line)
                 .bg(colors.raised)
                 .shadow_sm()
-                .text_size(px(SMALL))
+                .text_size(text::sized(SMALL))
                 .text_color(colors.text)
                 .child(self.0.clone())
                 .when(!self.1.is_empty(), |tip| {
@@ -723,7 +724,7 @@ mod tests {
             parts.map(|part| part.split(')').next().unwrap()).collect()
         };
         for source in SOURCES {
-            for what in [".text_size(px(", ".rounded(px("] {
+            for what in [".text_size(px(", ".text_size(text::sized(", ".rounded(px("] {
                 for size in sizes(source, what) {
                     assert!(size.parse::<f32>().is_err(), "{what}{size}");
                 }

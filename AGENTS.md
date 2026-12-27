@@ -40,13 +40,16 @@ On macOS, never run several `cargo test` side by side: each replaces the `boomzi
 macOS then sometimes refuses to run it. Build once with `--no-run` and start the test programs themselves.
 
 `BOOMZIP_PICTURE=a.png BOOMZIP_OPEN=a.zip BOOMZIP_KEYS="down cmd-e" cargo test --features app-tests picture -- --ignored`
-draws the window into a file, without a screen (macOS). `BOOMZIP_LOOK=dark`, `contrast` or `desert`, `BOOMZIP_SIZE=500x380` and
+draws the window into a file, without a screen (macOS). `BOOMZIP_LOOK=dark`, `contrast` or `desert`, `BOOMZIP_SIZE=500x380`, `BOOMZIP_TEXT=150` (percent) and
 `BOOMZIP_RECENT=a.zip:b.7z` choose the rest. Among the keys, `menu`, `hover:X,Y`, `click:X,Y`, `right:ROW`, `compress:PATHS`, `update:PATH`, `ask`, `new:0.3.0` (the messages about updates) and `fail:Some_text` show those.
 `names`, `convert`, `checksum` and `folder` open those sheets.
 `BOOMZIP_KEYS=settings1`, `settings2` or `settings3` (with TAR) draws a page of the settings instead, and `BOOMZIP_LIKE=windows` or `linux` the title bar of those systems.
 
 In the window, text goes through `spoken::words`, so that screen readers get it, and messages also through `announced`. Each
 test that calls `spoken` checks that everything in the window has a name.
+
+What holds text gets its size from `text::sized` and `text::fit`, because text can be up to 225% of its usual size. Look at new
+things with `BOOMZIP_TEXT=225` in the smallest window too.
 
 Colors, sizes and controls follow [boomdesign](https://github.com/d-lundy/boomdesign), which boomrust shares, and [docs/design.md](docs/design.md) for what only boomzip has.
 To change a shared value, change it there, tag it, and move the tag in Cargo.toml. Tests check the contrast and the sizes.
@@ -84,6 +87,7 @@ To change a shared value, change it there, tag it, and move the tag in Cargo.tom
 | `src/app/drag_picture.rs` | the label at the pointer outside the window, on Linux |
 | `src/app/clipboard.rs`, `src/app/clipboard_wayland.rs` | copying and pasting files; for X11 it is in `drag_x11.rs` |
 | `src/app/look.rs`, `src/app/contrast.rs` | colors, icons and buttons; the contrast themes of Windows |
+| `src/app/text.rs` | how large text is, and what grows with it |
 | `src/app/frame.rs` | the title bar, and on Windows and Linux the buttons and edges of a window |
 | `src/app/settings_window.rs`, `src/app/default_app.rs` | the settings, and making boomzip the usual app for archives |
 | `src/app/quick.rs` | the small window for right-click menus; `services.rs` receives them on macOS |

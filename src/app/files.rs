@@ -22,6 +22,7 @@ use super::look::{Colors, INNER_CORNER, SMALL};
 use super::preview::{Content, Preview, Shown, is_formatted, look_at};
 use super::quicklook;
 use super::sheet::Retry;
+use super::text;
 use super::view::Shell;
 
 /// How long the window may stand still while something small is made ready to drag.
@@ -152,7 +153,7 @@ impl Render for Label {
             .rounded(px(INNER_CORNER))
             .bg(colors.accent)
             .text_color(colors.on_accent)
-            .text_size(px(SMALL))
+            .text_size(text::sized(SMALL))
             .child(self.text.clone());
         // Below the pointer, which would cover the text.
         div()

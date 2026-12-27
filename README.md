@@ -80,6 +80,7 @@ that opens can be converted: a RAR becomes a ZIP, for example.
     <li>Start more work while other work is still going on.</li>
     <li>Use everything with the keyboard. Screen readers get every text as well.</li>
     <li>Follow your system's light or dark look, and the contrast themes of Windows.</li>
+    <li>Make the text larger, up to twice its size. On Windows and GNOME, boomzip follows the system's text size.</li>
   </ul>
 </td>
 </tr>

@@ -24,6 +24,7 @@ use super::look::{
 use super::passwords::KEEP;
 use super::settings::{self, Settings};
 use super::spoken::{Spoken, words, words_as};
+use super::text::{self, LINE};
 use super::view::{MENU_ROW, Shell, file_name, folder_button, one_folder, options};
 
 /// What the user answered when some work couldn't go on without asking.
@@ -856,7 +857,8 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .w(px(460.0))
+            .w(px(text::fit(460.0, 420.0)))
+            .max_w_full()
             .max_h_full()
             .p(px(20.0))
             .rounded(px(CARD_CORNER))
@@ -866,7 +868,7 @@ impl Shell {
             .shadow_xl()
             .child(
                 words_as(Role::Heading, "sheet-title", title)
-                    .text_size(px(TITLE))
+                    .text_size(text::sized(TITLE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .flex_none(),
             )
@@ -1440,7 +1442,7 @@ fn name_choices(
                 .flex_none()
                 .items_center()
                 .gap(px(12.0))
-                .h(px(MENU_ROW))
+                .h(px(text::fit(MENU_ROW, LINE)))
                 .px(px(8.0))
                 .rounded(px(INNER_CORNER))
                 .map(|line| match on {
@@ -1450,8 +1452,8 @@ fn name_choices(
                 .child(
                     div()
                         .flex_none()
-                        .w(px(176.0))
-                        .text_size(px(SMALL))
+                        .w(px(text::fit(176.0, 176.0)))
+                        .text_size(text::sized(SMALL))
                         .text_color(on_line.quiet)
                         .child(names.label()),
                 )
@@ -1463,7 +1465,7 @@ fn name_choices(
 fn row(label: &'static str, colors: Colors) -> Div {
     div().flex().flex_col().gap(px(4.0)).child(
         div()
-            .text_size(px(SMALL))
+            .text_size(text::sized(SMALL))
             .text_color(colors.quiet)
             .child(label),
     )
@@ -1471,7 +1473,7 @@ fn row(label: &'static str, colors: Colors) -> Div {
 
 fn note(id: &'static str, text: impl Into<SharedString>, colors: Colors) -> Stateful<Div> {
     words(id, text)
-        .text_size(px(SMALL))
+        .text_size(text::sized(SMALL))
         .text_color(colors.quiet)
 }
 
