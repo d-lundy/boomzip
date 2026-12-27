@@ -246,22 +246,30 @@ begin
   Result := ExpandConstant('{param:UPDATE|0}') = '1';
 end;
 
-// Waits for boomzip to end. Another window of it may still work on something, so this asks.
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+// Whether boomzip still runs after some tenths of a second. Windows, or a virus scanner, can hold the
+// file for a moment after the app has ended.
+function KeepsRunning(Tenths: Integer): Boolean;
 var
   Waited: Integer;
+begin
+  Waited := 0;
+  Result := IsRunning;
+  while Result and (Waited < Tenths) do
+  begin
+    Sleep(100);
+    Waited := Waited + 1;
+    Result := IsRunning;
+  end;
+end;
+
+// Waits for boomzip to end. Another window of it may still work on something, so this asks.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   if not IsUpdate then
     Exit;
-  Waited := 0;
-  while IsRunning do
-    if Waited < 100 then
-    begin
-      Sleep(100);
-      Waited := Waited + 1;
-    end
-    else if SuppressibleMsgBox('boomzip is still open. Close it, then choose Retry.', mbError, MB_RETRYCANCEL, IDCANCEL) = IDCANCEL then
+  while KeepsRunning(100) do
+    if SuppressibleMsgBox('boomzip is still open. Close it, then choose Retry.', mbError, MB_RETRYCANCEL, IDCANCEL) = IDCANCEL then
     begin
       Result := 'boomzip is still open.';
       Exit;
@@ -269,11 +277,21 @@ begin
 end;
 
 function InitializeUninstall: Boolean;
+var
+  Tenths: Integer;
 begin
   Result := True;
-  while Result and IsRunning do
+  // Nobody waits in front of a silent one, and it can't ask.
+  if UninstallSilent then
+    Tenths := 100
+  else
+    Tenths := 10;
+  while Result and KeepsRunning(Tenths) do
     if UninstallSilent then
-      Result := False
+    begin
+      Log('boomzip is still open.');
+      Result := False;
+    end
     else
       Result := MsgBox('boomzip is still open. Close it, then choose Retry.', mbError, MB_RETRYCANCEL) = IDRETRY;
 end;

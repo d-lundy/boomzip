@@ -71,7 +71,7 @@ Wait-For "$work\a b 2.zip"
 Start-Process $bin -ArgumentList "--compress", "`"$work\a b`"", "`"$work\a b.zip`""
 Wait-For "$work\Archive.zip"
 
-Start-Process "$folder\unins000.exe" -ArgumentList "/VERYSILENT" -Wait
+Start-Process "$folder\unins000.exe" -ArgumentList "/VERYSILENT", "/LOG=$PWD\shots\uninstall.txt" -Wait
 Start-Sleep 3
 $left = @(Get-Keys | Where-Object { $_ -notin $before })
 $left += @($folder, "$env:APPDATA\boomzip") | Where-Object { Test-Path $_ }
