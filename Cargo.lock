@@ -640,10 +640,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "boomdesign"
+version = "0.1.0"
+source = "git+https://github.com/d-lundy/boomdesign?tag=v0.1.0#2013471771ef7c7b8148493c6af86782a9c8c621"
+
+[[package]]
 name = "boomzip"
 version = "0.1.0"
 dependencies = [
  "aes",
+ "boomdesign",
  "bzip2",
  "chardetng",
  "crc32fast",

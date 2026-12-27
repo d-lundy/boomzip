@@ -11,9 +11,10 @@ use tempfile::{TempDir, tempdir};
 
 use super::browser::Pick;
 use super::jobs::State;
+use super::look::BAR;
 use super::preview::Content;
 use super::sheet::Sheet;
-use super::view::{BAR, HEAD, MENU_ROW, ROW, Shell};
+use super::view::{HEAD, MENU_ROW, ROW, Shell};
 use super::*;
 
 /// What `s.zip` shows at first.

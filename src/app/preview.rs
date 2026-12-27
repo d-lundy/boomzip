@@ -11,9 +11,9 @@ use gpui::{
 };
 
 use super::frame;
-use super::look::{Colors, SMALL, button, empty, icon_button};
+use super::look::{BAR, Colors, SMALL, button, empty, icon_button};
 use super::spoken::{Spoken, words};
-use super::view::{BAR, Shell};
+use super::view::Shell;
 
 /// How much of a long text is shown.
 const MOST_TEXT: u64 = 1 << 20;

@@ -21,7 +21,7 @@ END
 	for system in aarch64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
 		cargo tree --locked --target $system --edges normal,no-proc-macro \
 			--prefix none --format '{p} | {l} | {r}'
-	done | sed 's/ (\*)$//' | grep -v '^boomzip ' | sort -u
+	done | sed 's/ (\*)$//' | grep -v '^boomzip \|^boomdesign ' | sort -u
 	echo
 	cat <<'END'
 RAR files are opened with UnRAR (https://www.rarlab.com), which is inside unrar_sys. Its license says:

@@ -27,8 +27,8 @@ use super::files::{Files, Rows};
 use super::frame;
 use super::jobs::{Finished, Job, Locked, Turn};
 use super::look::{
-    BODY, CARD_CORNER, CONTROL, CORNER, Colors, HERO, ICON, INNER_CORNER, SMALL, SMALL_CONTROL,
-    TINY_ICON, button, empty, family_name, icon, icon_button, text_button, tile,
+    BAR, BODY, CARD_CORNER, CONTROL, CORNER, Colors, HERO, ICON, INNER_CORNER, SMALL,
+    SMALL_CONTROL, TINY_ICON, button, empty, family_name, icon, icon_button, text_button, tile,
 };
 use super::motion;
 use super::preview::Preview;
@@ -44,8 +44,7 @@ use super::{
     TestArchive, Up,
 };
 
-/// Heights of the bar at the top, the column heads and a row.
-pub const BAR: f32 = 52.0;
+/// Heights of the column heads and a row.
 pub const HEAD: f32 = 28.0;
 pub const ROW: f32 = 34.0;
 /// Space between the rows and the edges.

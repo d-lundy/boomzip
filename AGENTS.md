@@ -44,7 +44,8 @@ draws the window into a file, without a screen (macOS). `BOOMZIP_LOOK=dark`, `BO
 In the window, text goes through `spoken::words`, so that screen readers get it, and messages also through `announced`. Each
 test that calls `spoken` checks that everything in the window has a name.
 
-Colors, sizes and controls follow [docs/design.md](docs/design.md), which boomrust shares. Tests check the contrast and the sizes.
+Colors, sizes and controls follow [boomdesign](https://github.com/d-lundy/boomdesign), which boomrust shares, and [docs/design.md](docs/design.md) for what only boomzip has.
+To change a shared value, change it there, tag it, and move the tag in Cargo.toml. Tests check the contrast and the sizes.
 
 7-Zip isn't on every Mac, so the tests that need it are skipped there. CI on Linux and Windows runs them.
 

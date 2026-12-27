@@ -3,10 +3,11 @@
 
 use std::time::Duration;
 
+use boomdesign::{FADE, GROW, RISE, SLIDE};
 use gpui::{Animation, AnimationExt, App, ElementId, Styled, ease_out_quint, prelude::*, px};
 
-fn quick(milliseconds: u64) -> Animation {
-    Animation::new(Duration::from_millis(milliseconds)).with_easing(ease_out_quint())
+fn quick(time: Duration) -> Animation {
+    Animation::new(time).with_easing(ease_out_quint())
 }
 
 /// Fades in while moving to its place from `down` below it, or above if negative.
@@ -17,7 +18,7 @@ pub fn rise<E: Styled + IntoElement + 'static>(
 ) -> impl IntoElement {
     element
         .relative()
-        .with_animation(id, quick(240), move |element, t| {
+        .with_animation(id, quick(RISE), move |element, t| {
             element.opacity(t).top(px(down * (1.0 - t)))
         })
 }
@@ -30,7 +31,7 @@ pub fn slide<E: Styled + IntoElement + 'static>(
 ) -> impl IntoElement {
     element
         .relative()
-        .with_animation(id, quick(260), move |element, t| {
+        .with_animation(id, quick(SLIDE), move |element, t| {
             element.opacity(0.2 + 0.8 * t).left(px(side * (1.0 - t)))
         })
 }
@@ -40,7 +41,7 @@ pub fn fade<E: Styled + IntoElement + 'static>(
     element: E,
     id: impl Into<ElementId>,
 ) -> impl IntoElement {
-    element.with_animation(id, quick(200), |element, t| element.opacity(t))
+    element.with_animation(id, quick(FADE), |element, t| element.opacity(t))
 }
 
 /// Grows to its full width.
@@ -48,7 +49,7 @@ pub fn grow<E: Styled + IntoElement + 'static>(
     element: E,
     id: impl Into<ElementId>,
 ) -> impl IntoElement {
-    element.with_animation(id, quick(600), |element, t| element.w(gpui::relative(t)))
+    element.with_animation(id, quick(GROW), |element, t| element.w(gpui::relative(t)))
 }
 
 /// Does what the system says about motion.

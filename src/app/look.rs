@@ -1,4 +1,5 @@
-//! Colors, sizes, icons and buttons. `docs/design.md` says when to use which.
+//! Colors, sizes, icons and buttons. The values and when to use which are in boomdesign, and what
+//! only boomzip has is in `docs/design.md`.
 
 use std::borrow::Cow;
 
@@ -10,27 +11,10 @@ use gpui::{
 
 use boomzip::Kind;
 
-/// Text: notes and columns, everything else, the title of a sheet, and the start screen.
-pub const SMALL: f32 = 12.0;
-pub const BODY: f32 = 13.0;
-pub const TITLE: f32 = 16.0;
-pub const HERO: f32 = 20.0;
-
-/// Corners: check marks, what lies in a control, controls and rows, and cards.
-pub const MARK_CORNER: f32 = 4.0;
-pub const INNER_CORNER: f32 = 6.0;
-pub const CORNER: f32 = 8.0;
-pub const CARD_CORNER: f32 = 12.0;
-
-/// The height of everything that can be pressed, and of the quiet ones that are only text.
-pub const CONTROL: f32 = 32.0;
-pub const SMALL_CONTROL: f32 = 24.0;
-
-/// Pictures: next to small text, in controls, before a message, and in an empty place.
-pub const TINY_ICON: f32 = 12.0;
-pub const ICON: f32 = 16.0;
-pub const STATUS_ICON: f32 = 20.0;
-pub const EMPTY_ICON: f32 = 32.0;
+pub use boomdesign::{
+    BAR, BODY, CARD_CORNER, CONTROL, CORNER, EMPTY_ICON, HERO, ICON, INNER_CORNER, MARK_CORNER,
+    SMALL, SMALL_CONTROL, STATUS_ICON, TINY_ICON, TITLE,
+};
 
 /// Everything the window is painted with, for light or dark.
 #[derive(Clone, Copy)]
@@ -79,30 +63,26 @@ impl Colors {
     }
 
     fn new(is_dark: bool) -> Self {
-        let pick =
-            |light: u32, dark: u32| -> Hsla { rgb(if is_dark { dark } else { light }).into() };
-        let veil = |light: f32, dark: f32| match is_dark {
-            true => gpui::white().opacity(dark),
-            false => pick(0x18181b, 0).opacity(light),
-        };
+        let look = boomdesign::Palette::of(is_dark);
+        let color = |color: boomdesign::Color| Hsla::from(rgb(color.rgb)).opacity(color.alpha);
         Self {
-            window: pick(0xf6f6f8, 0x1f1f23),
-            list: pick(0xffffff, 0x18181b),
-            raised: pick(0xffffff, 0x2a2a30),
-            line: veil(0.12, 0.13),
-            edge: pick(0x8a8a96, 0x777784),
-            focus: pick(0x2563eb, 0x7db0ff),
-            text: pick(0x18181b, 0xf4f4f6),
-            quiet: pick(0x5a5a64, 0xb8b8c2),
-            control: veil(0.07, 0.10),
-            hover: veil(0.12, 0.14),
-            chosen: pick(0xffffff, 0x63636f),
-            accent: pick(0x2563eb, 0x2f6feb),
-            on_accent: rgb(0xffffff).into(),
-            selected: pick(0xdce8fe, 0x233a66),
-            error: pick(0xb3261e, 0xff8a80),
-            danger: pick(0xc62828, 0xc93a34),
-            good: pick(0x15803d, 0x4ade80),
+            window: color(look.window),
+            list: color(look.list),
+            raised: color(look.raised),
+            line: color(look.line),
+            edge: color(look.edge),
+            focus: color(look.focus),
+            text: color(look.text),
+            quiet: color(look.quiet),
+            control: color(look.control),
+            hover: color(look.hover),
+            chosen: color(look.chosen),
+            accent: color(look.accent),
+            on_accent: color(look.on_accent),
+            selected: color(look.selected),
+            error: color(look.error),
+            danger: color(look.danger),
+            good: color(look.good),
             is_dark,
         }
     }
@@ -451,8 +431,8 @@ pub fn empty(picture: &'static str, text: Stateful<Div>, colors: Colors) -> Div 
 pub fn brand(angle: f32) -> Background {
     linear_gradient(
         angle,
-        linear_color_stop(rgb(0x5b9bff), 0.0),
-        linear_color_stop(rgb(0x2360e0), 1.0),
+        linear_color_stop(rgb(boomdesign::BRAND[0]), 0.0),
+        linear_color_stop(rgb(boomdesign::BRAND[1]), 1.0),
     )
 }
 
@@ -547,7 +527,6 @@ mod tests {
             include_str!("settings_window.rs"),
             include_str!("updates.rs"),
         ];
-        const SPACES: [f32; 9] = [1.0, 2.0, 4.0, 6.0, 8.0, 12.0, 16.0, 20.0, 24.0];
         let sizes = |source: &'static str, what: &str| -> Vec<&'static str> {
             let parts = source.split(what).skip(1);
             parts.map(|part| part.split(')').next().unwrap()).collect()
@@ -560,7 +539,9 @@ mod tests {
             }
             for what in [".gap(px(", ".p(px(", ".px(px(", ".py(px("] {
                 for size in sizes(source, what) {
-                    let known = size.parse().is_ok_and(|size: f32| SPACES.contains(&size));
+                    let known = size
+                        .parse()
+                        .is_ok_and(|size: f32| boomdesign::SPACES.contains(&size));
                     assert!(known || size.parse::<f32>().is_err(), "{what}{size}");
                 }
             }

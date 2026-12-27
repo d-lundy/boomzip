@@ -11,13 +11,12 @@ use gpui::{
 use super::default_app::{self, Next, State};
 use super::field::{Edited, Field};
 use super::look::{
-    BODY, CARD_CORNER, CONTROL, CORNER, Colors, ICON, SMALL, TITLE, button, choices, icon,
+    BAR, BODY, CARD_CORNER, CONTROL, CORNER, Colors, ICON, SMALL, TITLE, button, choices, icon,
 };
 use super::settings::{self, Settings};
 use super::sheet::{KINDS, LEAVE_OUT_EXAMPLE, LEVELS, TARS, about, kind};
 use super::spoken::{Spoken, off, words, words_as};
 use super::updates::{self, Stage};
-use super::view::BAR;
 use super::{CloseWindow, NextControl, PreviousControl, frame};
 
 /// The pages, in the order of the list at the side.
