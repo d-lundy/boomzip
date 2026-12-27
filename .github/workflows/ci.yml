@@ -61,15 +61,19 @@ jobs:
         with: { persist-credentials: false }
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
       - run: rustup default stable
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The libraries, already built. One set for all systems is almost 5 GB, and GitHub keeps 10 GB for
+      # the whole repository. So only `main` saves one, and only for new libraries or a new Rust.
+      - id: rust
+        shell: bash
+        run: echo "version=$(rustc --version | cut -d' ' -f2)" >>"$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             target
-          key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
-          restore-keys: |
-            ${{ matrix.name }}-${{ hashFiles('Cargo.lock') }}
-            ${{ matrix.name }}-
+          key: ${{ matrix.name }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ matrix.name }}-${{ steps.rust.outputs.version }}-
       - name: Install what GPUI needs, and the tools that the tests compare with
         if: runner.os == 'Linux'
         run: |
@@ -115,6 +119,14 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with: { name: "${{ matrix.name }}", path: shots, if-no-files-found: ignore }
+      # Only after everything above worked, so it is complete.
+      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   passed:
     name: CI passed
