@@ -1,4 +1,4 @@
-# The design of boomzip and boomshot
+# The design of boomzip and boomrust
 
 Both apps use this scheme, so that they look and behave like one family. The code is in
 [look.rs](../src/app/look.rs) and [motion.rs](../src/app/motion.rs). When this page and the code
@@ -174,10 +174,10 @@ app icon and may show it large on its start screen.
 
 ## What may differ
 
-The app icon, what the windows contain, and colors that belong to the content: in boomshot, the
+The app icon, what the windows contain, and colors that belong to the content: in boomrust, the
 colors people draw with, and marks that have to be visible on any picture. Everything else is the same.
 
-## Only in boomshot
+## Only in boomrust
 
 - **The editor's dock** is a floating panel with up to three rows of 40. Rows have a `line` between
   them. Tools are icon buttons.
