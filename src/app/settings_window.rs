@@ -11,7 +11,8 @@ use gpui::{
 use super::default_app::{self, Next, State};
 use super::field::{Edited, Field};
 use super::look::{
-    BAR, BODY, CARD_CORNER, CONTROL, CORNER, Colors, ICON, SMALL, TITLE, button, choices, icon,
+    self, BAR, BODY, CARD_CORNER, CONTROL, CORNER, Colors, ICON, SMALL, TITLE, button, choices,
+    icon,
 };
 use super::settings::{self, Settings};
 use super::sheet::{KINDS, LEAVE_OUT_EXAMPLE, LEVELS, TARS, about, kind};
@@ -72,8 +73,7 @@ impl SettingsWindow {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        cx.observe_window_appearance(window, |_, _, cx| cx.notify())
-            .detach();
+        look::follow_system(window, cx);
         // Shortcuts have to go somewhere when a page or a button is gone.
         cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx))
             .detach();
@@ -618,6 +618,6 @@ fn switch(
                     true => track.bg(colors.accent).justify_end(),
                     false => track.bg(colors.edge),
                 })
-                .child(div().size(px(16.0)).rounded_full().bg(gpui::white())),
+                .child(div().size(px(16.0)).rounded_full().bg(colors.knob)),
         )
 }

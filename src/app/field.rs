@@ -494,14 +494,6 @@ impl Element for Line {
         let field = self.field.read(cx);
         let style = window.text_style();
         let shown = field.shown();
-        let run = |length, underline| TextRun {
-            len: length,
-            font: style.font(),
-            color: style.color,
-            background_color: None,
-            underline,
-            strikethrough: None,
-        };
         let marked = field.marked.clone().unwrap_or(0..0);
         let marked = field.to_shown(marked.start)..field.to_shown(marked.end);
         let line = UnderlineStyle {
@@ -509,14 +501,35 @@ impl Element for Line {
             thickness: px(1.0),
             wavy: false,
         };
-        let runs: Vec<_> = [
-            run(marked.start, None),
-            run(marked.len(), Some(line)),
-            run(shown.len() - marked.end, None),
-        ]
-        .into_iter()
-        .filter(|run| run.len > 0)
-        .collect();
+        // Selected letters only sometimes have another color.
+        let other = self.colors.selected_text();
+        let chosen = field.selected.clone();
+        let chosen = field.to_shown(chosen.start)..field.to_shown(chosen.end);
+        let chosen = if other.is_some() { chosen } else { 0..0 };
+        let mut edges = [
+            0,
+            marked.start,
+            marked.end,
+            chosen.start,
+            chosen.end,
+            shown.len(),
+        ];
+        edges.sort_unstable();
+        let runs: Vec<_> = edges
+            .windows(2)
+            .filter(|edge| edge[0] < edge[1])
+            .map(|edge| TextRun {
+                len: edge[1] - edge[0],
+                font: style.font(),
+                color: match other {
+                    Some(other) if chosen.contains(&edge[0]) => other,
+                    _ => style.color,
+                },
+                background_color: None,
+                underline: marked.contains(&edge[0]).then_some(line),
+                strikethrough: None,
+            })
+            .collect();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line = window
             .text_system()

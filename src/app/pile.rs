@@ -5,7 +5,7 @@ use gpui::{
     prelude::*, px, relative,
 };
 
-use super::look::{Colors, brand, icon};
+use super::look::{Colors, icon};
 
 /// The box, with files that are half behind it. They spread out while others are held over the
 /// window.
@@ -58,7 +58,7 @@ pub fn pile(is_held: bool, colors: Colors) -> impl IntoElement {
             });
             pile.children(files).child(
                 card(0.0, 0.0, 68.0 + 8.0 * spread)
-                    .bg(brand(180.0))
+                    .bg(colors.brand(180.0))
                     .shadow_lg()
                     .child(icon("archive", 36.0 + 4.0 * spread, colors.on_accent)),
             )
@@ -98,6 +98,6 @@ pub fn progress(
                 .h_full()
                 .w(relative(length))
                 .rounded_full()
-                .bg(brand(270.0)),
+                .bg(colors.brand(270.0)),
         )
 }

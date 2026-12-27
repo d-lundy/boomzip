@@ -54,6 +54,7 @@ What boomzip makes has to open in the standard tools: 7-Zip, `unzip`, `tar`, `gz
   and choices, and the cursor in text fields. Results and errors are read aloud when they appear. The tests check the names
   in every state of the window that they reach.
 - Text has a contrast of at least 4.5, and signs and rings of at least 3, in both looks. The tests check it.
+- With a contrast theme of Windows, boomzip only uses the colors of that theme, and follows at once when it changes.
 - Color never says something alone, and nothing moves if the system asks for less motion.
 
 ## Safety rules

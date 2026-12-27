@@ -7,6 +7,8 @@ mod clipboard;
 #[cfg(target_os = "linux")]
 #[allow(unsafe_code)]
 mod clipboard_wayland;
+#[cfg(windows)]
+mod contrast;
 mod copies;
 mod default_app;
 mod drag;
@@ -161,7 +163,7 @@ fn handle(request: Request, paths: Paths, cx: &mut App) {
 /// Debug builds only, to look at a state without a hand on the keyboard:
 /// `BOOMZIP_OPEN=a.zip BOOMZIP_KEYS="down cmd-e" cargo run`, or `BOOMZIP_COMPRESS=folder`.
 /// `BOOMZIP_DRAG=1` looks as if files were held over the window.
-/// `BOOMZIP_LOOK=light` or `dark` and `BOOMZIP_SMALL=1` choose the colors and the smallest window.
+/// `BOOMZIP_LOOK=light`, `dark` or `contrast` and `BOOMZIP_SMALL=1` choose the colors and the smallest window.
 #[cfg(debug_assertions)]
 fn rehearse(cx: &mut App) -> bool {
     let open = std::env::var_os("BOOMZIP_OPEN").map(PathBuf::from);

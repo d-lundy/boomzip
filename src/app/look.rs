@@ -41,15 +41,36 @@ pub struct Colors {
     pub accent: Hsla,
     pub on_accent: Hsla,
     pub selected: Hsla,
+    /// Behind what would take what is dragged.
+    pub drop: Hsla,
+    /// The knob of a switch.
+    pub knob: Hsla,
     pub error: Hsla,
     /// For buttons that take something away.
     pub danger: Hsla,
     pub good: Hsla,
-    is_dark: bool,
+    kind: Look,
+}
+
+/// Where the colors come from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Light,
+    Dark,
+    /// A contrast theme, which has only a few. This is the text on what is selected.
+    Theme(Hsla),
 }
 
 impl Colors {
     pub fn of(window: &Window) -> Self {
+        #[cfg(windows)]
+        if let Some(theme) = super::contrast::theme() {
+            return Self::of_theme(theme);
+        }
+        #[cfg(debug_assertions)]
+        if std::env::var_os("BOOMZIP_LOOK").is_some_and(|look| look == "contrast") {
+            return Self::of_theme(boomdesign::Theme::AQUATIC);
+        }
         let is_dark = matches!(
             window.appearance(),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
@@ -63,7 +84,17 @@ impl Colors {
     }
 
     fn new(is_dark: bool) -> Self {
-        let look = boomdesign::Palette::of(is_dark);
+        let kind = if is_dark { Look::Dark } else { Look::Light };
+        Self::from(boomdesign::Palette::of(is_dark), kind)
+    }
+
+    #[cfg(any(windows, debug_assertions, test))]
+    fn of_theme(theme: boomdesign::Theme) -> Self {
+        let on_selected = Look::Theme(rgb(theme.on_marked).into());
+        Self::from(boomdesign::Palette::of_theme(theme), on_selected)
+    }
+
+    fn from(look: boomdesign::Palette, kind: Look) -> Self {
         let color = |color: boomdesign::Color| Hsla::from(rgb(color.rgb)).opacity(color.alpha);
         Self {
             window: color(look.window),
@@ -80,11 +111,49 @@ impl Colors {
             accent: color(look.accent),
             on_accent: color(look.on_accent),
             selected: color(look.selected),
+            drop: match kind {
+                Look::Theme(_) => color(look.selected).opacity(0.25),
+                _ => color(look.selected),
+            },
+            knob: color(look.knob),
             error: color(look.error),
             danger: color(look.danger),
             good: color(look.good),
-            is_dark,
+            kind,
         }
+    }
+
+    /// The same for what lies on `selected`.
+    pub fn on_selected(self) -> Self {
+        match self.kind {
+            Look::Theme(text) => Self {
+                text,
+                quiet: text,
+                ..self
+            },
+            _ => self,
+        }
+    }
+
+    /// The color for selected letters, if it isn't the one they have anyway.
+    pub fn selected_text(&self) -> Option<Hsla> {
+        match self.kind {
+            Look::Theme(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// The blue of the app's icon.
+    pub fn brand(&self, angle: f32) -> Background {
+        if let Look::Theme(_) = self.kind {
+            return self.accent.into();
+        }
+        let [from, to] = boomdesign::BRAND;
+        linear_gradient(
+            angle,
+            linear_color_stop(rgb(from), 0.0),
+            linear_color_stop(rgb(to), 1.0),
+        )
     }
 
     /// The same with another color for main buttons.
@@ -117,7 +186,11 @@ impl Colors {
             "code" => (0x0f766e, 0x5fd4c5),
             _ => (0x5a5a64, 0xb8b8c2),
         };
-        rgb(if self.is_dark { dark } else { light }).into()
+        match self.kind {
+            Look::Light => rgb(light).into(),
+            Look::Dark => rgb(dark).into(),
+            Look::Theme(_) => self.text,
+        }
     }
 }
 
@@ -427,13 +500,12 @@ pub fn empty(picture: &'static str, text: Stateful<Div>, colors: Colors) -> Div 
         .child(text)
 }
 
-/// The blue of the app's icon.
-pub fn brand(angle: f32) -> Background {
-    linear_gradient(
-        angle,
-        linear_color_stop(rgb(boomdesign::BRAND[0]), 0.0),
-        linear_color_stop(rgb(boomdesign::BRAND[1]), 1.0),
-    )
+/// Draws the window again when the system gets other colors.
+pub fn follow_system<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
+    cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+        .detach();
+    #[cfg(windows)]
+    super::contrast::follow(window, cx);
 }
 
 /// A picture on a soft square of its own color, at the start of a row.
@@ -480,8 +552,10 @@ mod tests {
     /// As WCAG AA asks: 4.5 for text, 3 for what shows where something is.
     #[test]
     fn everything_can_be_seen() {
-        for is_dark in [false, true] {
-            let c = Colors::new(is_dark);
+        use boomdesign::Theme;
+        let themes = [Theme::AQUATIC, Theme::DESERT, Theme::DUSK, Theme::NIGHT_SKY];
+        let looks = [Colors::new(false), Colors::new(true)].into_iter();
+        for (look, c) in looks.chain(themes.map(Colors::of_theme)).enumerate() {
             let plain = |color: Hsla| over(color, color);
             for below in [c.window, c.list, c.raised] {
                 let on = |top: Hsla, fill: Hsla| {
@@ -490,24 +564,32 @@ mod tests {
                 };
                 let nothing = gpui::transparent_black();
                 for fill in [nothing, c.control, c.hover] {
-                    assert!(on(c.text, fill) >= 4.5, "text, dark: {is_dark}");
+                    assert!(on(c.text, fill) >= 4.5, "text, look {look}");
                     let quiet = on(c.quiet, fill);
-                    assert!(quiet >= 4.5, "quiet, dark: {is_dark}, {quiet}");
-                    assert!(on(c.focus, fill) >= 3.0, "focus, dark: {is_dark}");
+                    assert!(quiet >= 4.5, "quiet, look {look}, {quiet}");
+                    assert!(on(c.focus, fill) >= 3.0, "focus, look {look}");
                 }
-                assert!(on(c.error, nothing) >= 4.5, "error, dark: {is_dark}");
-                assert!(on(c.good, nothing) >= 3.0, "good, dark: {is_dark}");
+                assert!(on(c.error, nothing) >= 4.5, "error, look {look}");
+                assert!(on(c.good, nothing) >= 3.0, "good, look {look}");
                 let edge = on(c.edge, nothing);
-                assert!(edge >= 3.0, "edge, dark: {is_dark}, {edge}");
+                assert!(edge >= 3.0, "edge, look {look}, {edge}");
             }
             for (top, below) in [
-                (c.text, c.selected),
-                (c.quiet, c.selected),
+                (c.on_selected().text, c.selected),
+                (c.on_selected().quiet, c.selected),
+                (c.selected_text().unwrap_or(c.text), c.selected),
                 (c.on_accent, c.accent),
                 (c.on_accent, c.danger),
             ] {
                 let seen = contrast(plain(top), plain(below));
-                assert!(seen >= 4.5, "dark: {is_dark}, {seen}");
+                assert!(seen >= 4.5, "look {look}, {seen}");
+            }
+            // Icons, which need 3.
+            for picture in [
+                "folder", "link", "image", "film", "music", "pack", "table", "text", "code", "file",
+            ] {
+                let seen = contrast(plain(c.on_selected().paint(picture)), plain(c.selected));
+                assert!(seen >= 3.0, "{picture}, look {look}, {seen}");
             }
         }
     }

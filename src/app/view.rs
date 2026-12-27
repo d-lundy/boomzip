@@ -27,7 +27,7 @@ use super::files::{Files, Rows};
 use super::frame;
 use super::jobs::{Finished, Job, Locked, Turn};
 use super::look::{
-    BAR, BODY, CARD_CORNER, CONTROL, CORNER, Colors, HERO, ICON, INNER_CORNER, SMALL,
+    self, BAR, BODY, CARD_CORNER, CONTROL, CORNER, Colors, HERO, ICON, INNER_CORNER, SMALL,
     SMALL_CONTROL, TINY_ICON, button, empty, family_name, icon, icon_button, text_button, tile,
 };
 use super::motion;
@@ -122,8 +122,7 @@ impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        cx.observe_window_appearance(window, |_, _, cx| cx.notify())
-            .detach();
+        look::follow_system(window, cx);
         let shell = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             shell
@@ -789,7 +788,7 @@ impl Shell {
             .border_color(gpui::transparent_black())
             .bg(colors.list)
             .drag_over::<ExternalPaths>(move |style, _, _, _| {
-                style.border_color(colors.accent).bg(colors.selected)
+                style.border_color(colors.accent).bg(colors.drop)
             })
             .child(super::pile::pile(is_held, colors))
             .child(
@@ -977,7 +976,7 @@ impl Shell {
                             .when(can_change, |crumb| {
                                 crumb
                                     .drag_over::<Rows>(move |style, _, _, _| {
-                                        style.bg(colors.selected).text_color(colors.text)
+                                        style.bg(colors.drop).text_color(colors.text)
                                     })
                                     .on_drop(cx.listener(move |this, _: &Rows, window, cx| {
                                         this.dropped_into(&into, window, cx);
@@ -1651,9 +1650,7 @@ impl Render for Shell {
                 .when(
                     self.browser.is_some() && !self.is_dragging_out(),
                     |root| {
-                        root.drag_over::<ExternalPaths>(move |style, _, _, _| {
-                            style.bg(colors.selected)
-                        })
+                        root.drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(colors.drop))
                     },
                 )
             })
@@ -1805,7 +1802,12 @@ fn line(
         Kind::File => "file",
         Kind::Link => "link",
     };
-    let (picture, color) = colors.face(row.kind, row.ending());
+    // What lies on the row.
+    let on_row = match state.is_selected {
+        true => colors.on_selected(),
+        false => colors,
+    };
+    let (picture, color) = on_row.face(row.kind, row.ending());
     let modified = row.modified.and_then(local_time);
     let name = printable(row.name());
     let place = printable(row.place()).replace('/', " › ");
@@ -1841,10 +1843,10 @@ fn line(
                 .rounded(px(CORNER))
                 .when(state.is_cut, |line| line.opacity(0.5))
                 .when(state.is_target, |line| {
-                    line.group_drag_over::<Rows>("row", move |style| style.bg(colors.selected))
+                    line.group_drag_over::<Rows>("row", move |style| style.bg(colors.drop))
                 })
                 .map(|line| match state.is_selected {
-                    true => line.bg(colors.selected),
+                    true => line.bg(colors.selected).text_color(on_row.text),
                     false => {
                         line.group_hover("row", move |style| style.bg(colors.control.opacity(0.5)))
                     }
@@ -1866,17 +1868,17 @@ fn line(
                                     .min_w_0()
                                     .truncate()
                                     .text_size(px(SMALL))
-                                    .text_color(colors.quiet)
+                                    .text_color(on_row.quiet)
                                     .child(place),
                             )
                         }),
                 )
                 .when(room.kind, |line| {
-                    line.child(cell(KIND_WIDTH, row.kind_name(), colors).text_left())
+                    line.child(cell(KIND_WIDTH, row.kind_name(), on_row).text_left())
                 })
-                .child(cell(SIZE_WIDTH, size, colors))
+                .child(cell(SIZE_WIDTH, size, on_row))
                 .when(room.time, |line| {
-                    line.child(cell(TIME_WIDTH, modified.unwrap_or_default(), colors))
+                    line.child(cell(TIME_WIDTH, modified.unwrap_or_default(), on_row))
                 }),
         )
 }

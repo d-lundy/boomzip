@@ -1427,6 +1427,7 @@ fn name_choices(
         .children(Names::ALL.into_iter().enumerate().map(|(i, names)| {
             let on = i == at;
             let sample = sample(names);
+            let on_line = if on { colors.on_selected() } else { colors };
             div()
                 .id(names.label())
                 .role(Role::RadioButton)
@@ -1443,7 +1444,7 @@ fn name_choices(
                 .px(px(8.0))
                 .rounded(px(INNER_CORNER))
                 .map(|line| match on {
-                    true => line.bg(colors.selected),
+                    true => line.bg(colors.selected).text_color(on_line.text),
                     false => line.hover(move |style| style.bg(colors.control)),
                 })
                 .child(
@@ -1451,7 +1452,7 @@ fn name_choices(
                         .flex_none()
                         .w(px(176.0))
                         .text_size(px(SMALL))
-                        .text_color(colors.quiet)
+                        .text_color(on_line.quiet)
                         .child(names.label()),
                 )
                 .child(div().flex_1().min_w_0().truncate().child(sample))

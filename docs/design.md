@@ -24,7 +24,3 @@ They are in [look.rs](../src/app/look.rs).
 
 - **The icon** shows layers pressed thinner. Never a picture of a zipper.
 - **Versions** are the last row of the first page in Settings.
-
-## Not as the shared design says yet
-
-- With a contrast theme of Windows, boomzip keeps its own colors.

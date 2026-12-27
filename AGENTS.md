@@ -36,7 +36,7 @@ On macOS, never run several `cargo test` side by side: each replaces the `boomzi
 macOS then sometimes refuses to run it. Build once with `--no-run` and start the test programs themselves.
 
 `BOOMZIP_PICTURE=a.png BOOMZIP_OPEN=a.zip BOOMZIP_KEYS="down cmd-e" cargo test --features app-tests picture -- --ignored`
-draws the window into a file, without a screen (macOS). `BOOMZIP_LOOK=dark`, `BOOMZIP_SIZE=500x380` and
+draws the window into a file, without a screen (macOS). `BOOMZIP_LOOK=dark` or `contrast`, `BOOMZIP_SIZE=500x380` and
 `BOOMZIP_RECENT=a.zip:b.7z` choose the rest. Among the keys, `menu`, `hover:X,Y`, `click:X,Y`, `right:ROW`, `compress:PATHS`, `update:PATH`, `ask`, `new:0.3.0` (the messages about updates) and `fail:Some_text` show those.
 `names`, `convert`, `checksum` and `folder` open those sheets.
 `BOOMZIP_KEYS=settings1`, `settings2` or `settings3` (with TAR) draws a page of the settings instead, and `BOOMZIP_LIKE=windows` or `linux` the title bar of those systems.
