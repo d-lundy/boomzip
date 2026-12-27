@@ -39,11 +39,12 @@ What boomzip makes has to open in the standard tools: 7-Zip, `unzip`, `tar`, `gz
 - **Updates**: boomzip asks once, not at the first start, whether it may check for updates; then once a day while it is open.
   One click downloads the update, puts it in place when no work is going on, and starts boomzip again. Linux and the
   portable Windows version open the download page instead.
+- **A row of tools** below the title bar has what people do most with what is selected, or else with the whole archive. Without
+  room for words, the tools are icons with tooltips. The menu has all of it too.
 - **Settings** are kept at once. boomzip becomes the usual app for archives only if you ask. On Windows, the last step is
   in Windows' own settings.
 - **An encrypted ZIP still shows its file names.** The window says so and offers 7z. It also says that the tools built into
   macOS and Windows may not open such a ZIP.
-
 - **Previews in solid archives** are read ahead. When a preview was slow, the files around it are read together in the
   background, up to 256 MB of them, so that the next ones are there at once.
 
@@ -53,8 +54,10 @@ What boomzip makes has to open in the standard tools: 7-Zip, `unzip`, `tar`, `gz
 - Screen readers get a name for every control and the text of everything that is shown. They follow the arrow keys in lists
   and choices, and the cursor in text fields. Results and errors are read aloud when they appear. The tests check the names
   in every state of the window that they reach.
-- Text has a contrast of at least 4.5, and signs and rings of at least 3, in both looks. The tests check it.
-- With a contrast theme of Windows, boomzip only uses the colors of that theme, and follows at once when it changes.
+- Text has a contrast of at least 4.5, and signs and rings of at least 3, in both looks and in the contrast
+  themes of Windows 11. The tests check it.
+- With a contrast theme of Windows, boomzip uses the colors of that theme, and follows at once when it changes. Buttons get an
+  outline, and what is marked or open has the theme's highlight.
 - Color never says something alone, and nothing moves if the system asks for less motion.
 
 ## Safety rules

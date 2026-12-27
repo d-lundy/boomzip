@@ -14,6 +14,8 @@ scripts/package.sh                          # app, disk image, sizes (package-li
 scripts/notice.sh                           # after changing a dependency
 ```
 
+When `random_damage` of the disc tests fails, it says its seed. `FUZZ_SEED` runs the same damage again.
+
 `--no-default-features` leaves out the window and builds much faster.
 
 CI tests everything on Linux, macOS, Windows x64 and Windows ARM64 with every pull request. After a merge,
@@ -81,6 +83,7 @@ To change a shared value, change it there, tag it, and move the tag in Cargo.tom
 | `src/app/drag.rs`, `src/app/drag_x11.rs`, `src/app/drag_wayland.rs` | dragging out where GPUI can't, or not well enough; on X11 also which files are dragged in |
 | `src/app/drag_picture.rs` | the label at the pointer outside the window, on Linux |
 | `src/app/clipboard.rs`, `src/app/clipboard_wayland.rs` | copying and pasting files; for X11 it is in `drag_x11.rs` |
+| `src/app/look.rs`, `src/app/contrast.rs` | colors, icons and buttons; the contrast themes of Windows |
 | `src/app/frame.rs` | the title bar, and on Windows and Linux the buttons and edges of a window |
 | `src/app/settings_window.rs`, `src/app/default_app.rs` | the settings, and making boomzip the usual app for archives |
 | `src/app/quick.rs` | the small window for right-click menus; `services.rs` receives them on macOS |

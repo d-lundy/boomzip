@@ -14,7 +14,7 @@ use super::jobs::State;
 use super::look::BAR;
 use super::preview::Content;
 use super::sheet::Sheet;
-use super::view::{HEAD, MENU_ROW, ROW, Shell};
+use super::view::{HEAD, MENU_ROW, ROW, Shell, TOOLS};
 use super::*;
 
 /// What `s.zip` shows at first.
@@ -357,7 +357,7 @@ fn clicking_rows(cx: &mut TestAppContext) {
     let test = Test::new();
     let (shell, cx) = window(cx);
     open(&shell, test.path("s.zip"), cx);
-    let row = |i: usize| point(px(200.0), px(BAR + HEAD + ROW * (i as f32 + 0.5)));
+    let row = |i: usize| point(px(200.0), px(BAR + TOOLS + HEAD + ROW * (i as f32 + 0.5)));
     let selected = |cx: &VisualTestContext| {
         shell.read_with(cx, |shell, _| shell.browser.as_ref().unwrap().selected())
     };
@@ -759,7 +759,10 @@ fn searching_and_sorting(cx: &mut TestAppContext) {
 
     // The "Name" column, right below the bar.
     for expected in [["in", "b.txt", "a.txt"], INSIDE] {
-        cx.simulate_click(point(px(30.0), px(BAR + HEAD / 2.0)), Default::default());
+        cx.simulate_click(
+            point(px(30.0), px(BAR + TOOLS + HEAD / 2.0)),
+            Default::default(),
+        );
         assert_eq!(rows(&shell, cx), expected);
     }
     assert!(spoken(cx).contains("Name, sorted"));
@@ -1272,7 +1275,7 @@ fn dragging_a_row_with_the_mouse(cx: &mut TestAppContext) {
     let test = Test::new();
     let (shell, cx) = window(cx);
     open(&shell, test.path("s.zip"), cx);
-    let row = point(px(200.0), px(BAR + HEAD + ROW * 1.5));
+    let row = point(px(200.0), px(BAR + TOOLS + HEAD + ROW * 1.5));
     let left = gpui::MouseButton::Left;
     cx.simulate_mouse_down(row, left, Default::default());
     assert!(shell.read_with(cx, |s, _| s.dragged_files()).is_none());
@@ -1298,7 +1301,7 @@ fn moving_items(cx: &mut TestAppContext) {
     let zip = test.path("s.zip");
     open(&shell, zip.clone(), cx);
     let left = gpui::MouseButton::Left;
-    let center = |row: f32| point(px(200.0), px(BAR + HEAD + ROW * (row + 0.5)));
+    let center = |row: f32| point(px(200.0), px(BAR + TOOLS + HEAD + ROW * (row + 0.5)));
     let drag = |from: gpui::Point<gpui::Pixels>,
                 to: gpui::Point<gpui::Pixels>,
                 cx: &mut VisualTestContext| {
@@ -1848,18 +1851,18 @@ fn a_right_click_opens_a_menu_for_the_item(cx: &mut TestAppContext) {
     let test = Test::new();
     let (shell, cx) = window(cx);
     open(&shell, test.path("s.zip"), cx);
-    let position = point(px(100.0), px(BAR + HEAD + ROW * 1.5));
+    let position = point(px(100.0), px(BAR + TOOLS + HEAD + ROW * 1.5));
     cx.simulate_mouse_down(position, gpui::MouseButton::Right, Default::default());
     cx.simulate_mouse_up(position, gpui::MouseButton::Right, Default::default());
     cx.run_until_parked();
     let selected = shell.read_with(cx, |s, _| s.browser.as_ref().unwrap().selected_paths());
     assert_eq!(selected, ["s/a.txt"]);
     let all = spoken(cx);
-    for item in ["Preview", "Rename…", "Delete…"] {
+    for item in ["Preview", "Show Checksum", "Delete…"] {
         assert!(all.contains(item), "{item}");
     }
     keys(cx, "escape");
-    assert!(!spoken(cx).contains("Rename…"));
+    assert!(!spoken(cx).contains("Show Checksum"));
 
     // With the arrow keys: Open, Preview, Extract, Copy, Checksum, Cut, Paste, New Folder, Rename.
     cx.simulate_mouse_down(position, gpui::MouseButton::Right, Default::default());
@@ -1867,6 +1870,82 @@ fn a_right_click_opens_a_menu_for_the_item(cx: &mut TestAppContext) {
     keys(cx, &["down"; 9].join(" "));
     press_return(cx);
     assert!(spoken(cx).contains("Rename “a.txt”"));
+}
+
+#[gpui::test]
+fn the_tools_fit_what_is_selected(cx: &mut TestAppContext) {
+    let test = Test::new();
+    let (shell, cx) = window(cx);
+    let tools = |cx: &mut VisualTestContext| {
+        let all = spoken(cx);
+        let has = |name: &&str| all.contains(&format!("\"{name}\""));
+        [
+            "Add Files…",
+            "New Folder…",
+            "Test Archive",
+            "Convert…",
+            "Preview",
+            "Copy",
+            "Rename…",
+            "Delete…",
+        ]
+        .into_iter()
+        .filter(has)
+        .collect::<Vec<_>>()
+        .join(" ")
+    };
+    assert_eq!(tools(cx), "", "nothing is open");
+    open(&shell, test.path("s.zip"), cx);
+    assert_eq!(tools(cx), "Add Files… New Folder… Test Archive Convert…");
+    keys(cx, "down down");
+    let one = "Add Files… New Folder… Preview Copy Rename… Delete…";
+    assert_eq!(tools(cx), one);
+    // A narrow window leaves out the words, not the tools.
+    cx.simulate_resize(size(px(500.0), px(380.0)));
+    assert_eq!(tools(cx), one);
+    let press = |cx: &mut VisualTestContext, name: &'static str| {
+        let at = cx.debug_bounds(name).unwrap();
+        assert!(at.right() <= px(500.0), "{name} is inside of the window");
+        cx.simulate_click(at.center(), Default::default());
+        cx.run_until_parked();
+    };
+    let is_previewed = |cx: &VisualTestContext| shell.read_with(cx, |s, _| s.preview_is_shown());
+    press(cx, "tool-Preview");
+    wait(&shell, cx);
+    assert!(is_previewed(cx));
+    // The keys still belong to the list.
+    keys(cx, "space");
+    assert!(!is_previewed(cx));
+    press(cx, "tool-Rename");
+    assert!(spoken(cx).contains("Rename “a.txt”"));
+    keys(cx, "escape");
+    keys(cx, "cmd-a");
+    assert_eq!(tools(cx), "Add Files… New Folder… Copy Delete…");
+    press(cx, "tool-Delete");
+    assert!(sheet_is_open(&shell, cx));
+    keys(cx, "escape");
+    press(cx, "tool-Add");
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|_| None);
+
+    // With the preview next to the list, its tool is on.
+    cx.simulate_resize(size(px(900.0), px(500.0)));
+    keys(cx, "down space");
+    wait(&shell, cx);
+    assert!(is_previewed(cx));
+    let at = cx.debug_bounds("tool-Preview").unwrap().center();
+    cx.simulate_click(at, Default::default());
+    cx.run_until_parked();
+    assert!(!is_previewed(cx));
+
+    // What can't be changed has something to do as well: a single packed file, which is empty.
+    let packed = test.path("notes.txt.gz");
+    const GZ: &[u8] = b"\x1f\x8b\x08\0\0\0\0\0\0\x03\x03\0\0\0\0\0\0\0\0\0";
+    fs::write(&packed, GZ).unwrap();
+    open(&shell, packed, cx);
+    assert_eq!(tools(cx), "Test Archive Convert…");
+    keys(cx, "down");
+    assert_eq!(tools(cx), "Preview Copy");
 }
 
 #[gpui::test]
@@ -2148,7 +2227,7 @@ fn picture() {
                 }
                 (_, Some(("right", row))) => {
                     let row: f32 = row.parse().unwrap();
-                    let at = point(px(200.0), px(BAR + HEAD + ROW * (row + 0.5)));
+                    let at = point(px(200.0), px(BAR + TOOLS + HEAD + ROW * (row + 0.5)));
                     shell.open_menu(super::view::OpenMenu::Items(at), window, cx);
                 }
                 _ => {

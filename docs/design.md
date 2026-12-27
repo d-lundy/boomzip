@@ -6,6 +6,7 @@ the values from there. This page has only what is not shared.
 
 ![The list, light and dark](design/list.png)
 ![A question and the start screen](design/sheet.png)
+![The list and the settings in two contrast themes of Windows](design/contrast.png)
 
 ## Colors for kinds of files
 

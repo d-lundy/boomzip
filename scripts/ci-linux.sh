@@ -186,8 +186,8 @@ sleep 4
 swaymsg -t get_tree >shots/tree.json
 # DISPLAY is Sway's own here, so this goes to the screen that Sway is on.
 export DISPLAY=$OUTER
-xdotool mousemove 200 160 sleep 0.3 mousemove 205 165 sleep 0.3 mousedown 1 sleep 0.2
-for step in $(seq 1 30); do xdotool mousemove $((205 + step * 18)) $((165 + step * 6)) sleep 0.03; done
+xdotool mousemove 200 200 sleep 0.3 mousemove 205 205 sleep 0.3 mousedown 1 sleep 0.2
+for step in $(seq 1 30); do xdotool mousemove $((205 + step * 18)) $((205 + step * 6)) sleep 0.03; done
 sleep 1
 grim shots/drag.png
 xdotool mouseup 1

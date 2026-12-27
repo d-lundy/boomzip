@@ -23,7 +23,7 @@
 
 ## Why boomzip
 
-- 🪶 **Small.** The Mac download is 3 MB, the Windows installer 5 MB. No web view inside.
+- 🪶 **Small.** The Mac download is 3 MB, the Windows installer 6 MB. No web view inside.
 - ⚡ **Fast.** Compresses 16,445 files in half a second, where the tool built into macOS needs almost nine. [See the numbers](#speed).
 - 🔒 **Private.** It makes no network requests, unless you let it check for updates. Passwords stay in your system's own password store, and only if you ask.
 - 🛟 **Careful.** An archive is never changed in place, and nothing is replaced or run without asking you.
@@ -79,6 +79,7 @@ that opens can be converted: a RAR becomes a ZIP, for example.
     <li>Keep tags, comments and attributes in ZIP and TAR files on macOS, and in TAR files on Linux.</li>
     <li>Start more work while other work is still going on.</li>
     <li>Use everything with the keyboard. Screen readers get every text as well.</li>
+    <li>Follow your system's light or dark look, and the contrast themes of Windows.</li>
   </ul>
 </td>
 </tr>

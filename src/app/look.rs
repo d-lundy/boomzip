@@ -313,10 +313,11 @@ impl AssetSource for Icons {
             };
         }
         let bytes: &[u8] = pictures!(
-            "alert" "archive" "back" "check" "close" "code" "copy" "done"
-            "down" "download" "eye" "eye-off" "file" "film" "folder" "folder-open"
-            "image" "link" "lock" "minus" "more" "music" "next" "pack"
-            "plus" "search" "sliders" "square" "table" "text" "trash" "up"
+            "alert" "archive" "back" "check" "close" "code" "convert" "copy"
+            "done" "down" "download" "eye" "eye-off" "file" "film" "folder"
+            "folder-open" "folder-plus" "image" "link" "lock" "minus" "more" "music"
+            "next" "pack" "pencil" "plus" "search" "shield" "sliders" "square"
+            "table" "text" "trash" "up"
         );
         Ok(Some(bytes.into()))
     }

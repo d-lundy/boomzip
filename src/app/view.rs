@@ -15,7 +15,7 @@ use gpui::{
     Action, AnyElement, ClickEvent, Context, Div, DragMoveEvent, Entity, ExternalPaths,
     FocusHandle, Focusable, FontWeight, MouseButton, MouseDownEvent, PathPromptOptions, Pixels,
     PlatformInput, Point, Render, Role, ScrollHandle, ScrollStrategy, SharedString, Stateful,
-    UniformListScrollHandle, Window, anchored, deferred, div, prelude::*, px, relative,
+    Toggled, UniformListScrollHandle, Window, anchored, deferred, div, prelude::*, px, relative,
     uniform_list,
 };
 
@@ -47,6 +47,8 @@ use super::{
 
 /// Heights of the column heads and a row.
 pub const HEAD: f32 = 28.0;
+/// Height of the row of tools, which has its space below.
+pub const TOOLS: f32 = 40.0;
 pub const ROW: f32 = 34.0;
 /// Space between the rows and the edges.
 const EDGE: f32 = 8.0;
@@ -55,6 +57,9 @@ const SIZE_WIDTH: f32 = 84.0;
 const TIME_WIDTH: f32 = 148.0;
 /// From this width on, the preview is next to the list instead of over it.
 const ROOM_FOR_PREVIEW: f32 = 760.0;
+
+/// From this width on, the tools have words. Otherwise their tooltips say what they do.
+const ROOM_FOR_WORDS: f32 = 560.0;
 
 /// macOS has a menu bar at the top of the screen, and lets the window draw its own title bar.
 const IS_MAC: bool = cfg!(target_os = "macos");
@@ -1000,6 +1005,99 @@ impl Shell {
             .children(parts.into_iter().enumerate().map(crumb))
     }
 
+    /// What people do most with what is selected, or else with the whole archive. The menu has the
+    /// rest, and these as well.
+    fn tools(
+        &self,
+        browser: &Browser,
+        width: f32,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let can_change = self.can_change();
+        let selected = browser.selected();
+        let tool = |picture,
+                    name: &'static str,
+                    [label, keys]: [&'static str; 2],
+                    action: Box<dyn Action>| {
+            let is_on = name == "Preview" && self.preview_is_shown();
+            let (fill, on_fill) = colors.mark(colors.selected);
+            let colors = if is_on { on_fill } else { colors };
+            let has_words = width >= ROOM_FOR_WORDS;
+            // A tooltip that only repeats the words is of no use.
+            let tip = (!has_words || !keys.is_empty()).then_some(keys);
+            icon_button(name, picture, label, tip, colors)
+                .debug_selector(move || format!("tool-{name}"))
+                .when(name == "Preview", |tool| {
+                    tool.aria_toggled(Toggled::from(is_on))
+                })
+                .when(is_on, |tool| tool.bg(fill).text_color(colors.text))
+                .when(has_words, |tool| {
+                    tool.w_auto().px(px(6.0)).gap(px(6.0)).child(name)
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    // The keys go on in the list.
+                    window.focus(&this.focus, cx);
+                    window.dispatch_action(action.boxed_clone(), cx);
+                }))
+        };
+        let row = div()
+            .id("tools")
+            .role(Role::Toolbar)
+            .aria_label("Tools")
+            .flex()
+            .flex_none()
+            .items_start()
+            .gap(px(4.0))
+            .h(px(TOOLS))
+            // Lines the icons up with everything else.
+            .px(px(EDGE))
+            .when(can_change, |row| {
+                let new = ["New Folder…", ""];
+                let add = ["Add Files…", keys("⇧⌘A", "Ctrl+Shift+A")];
+                row.child(tool("plus", "Add", add, Box::new(AddFiles)))
+                    .child(tool("folder-plus", "New Folder", new, Box::new(NewFolder)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(1.0))
+                            .h(px(16.0))
+                            .mx(px(4.0))
+                            .my(px(8.0))
+                            .bg(colors.line),
+                    )
+            });
+        if selected == 0 {
+            let test = ["Test Archive", keys("⌘T", "Ctrl+T")];
+            return row
+                .child(tool("shield", "Test", test, Box::new(TestArchive)))
+                .child(tool(
+                    "convert",
+                    "Convert",
+                    ["Convert…", ""],
+                    Box::new(Convert),
+                ));
+        }
+        let copy = ["Copy", keys("⌘C", "Ctrl+C")];
+        row.when(selected == 1, |row| {
+            let preview = ["Preview", "Space"];
+            row.child(tool("eye", "Preview", preview, Box::new(super::Preview)))
+        })
+        .child(tool("copy", "Copy", copy, Box::new(Copy)))
+        .when(can_change && selected == 1, |row| {
+            row.child(tool(
+                "pencil",
+                "Rename",
+                ["Rename…", "F2"],
+                Box::new(RenameSelected),
+            ))
+        })
+        .when(can_change, |row| {
+            let delete = ["Delete…", keys("⌘⌫", "Del")];
+            row.child(tool("trash", "Delete", delete, Box::new(DeleteSelected)))
+        })
+    }
+
     fn contents(
         &self,
         browser: &Browser,
@@ -1019,6 +1117,7 @@ impl Shell {
             kind: width >= 680.0,
             time: width >= 520.0,
         };
+        let list_width = width;
         // The buttons of the window need some of the bar.
         let width = match reaches_right {
             true => width - f32::from(frame::all_taken(window, cx)),
@@ -1053,20 +1152,6 @@ impl Shell {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(self.search.clone()),
             )
-            .when(self.can_change(), |bar| {
-                bar.child(frame::on_bar(
-                    icon_button(
-                        "add",
-                        "plus",
-                        "Add Files…",
-                        Some(keys("⇧⌘A", "Ctrl+Shift+A")),
-                        colors,
-                    )
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.ask_additions(false, window, cx)),
-                    ),
-                ))
-            })
             .child(frame::on_bar(self.more_button(colors, cx)));
 
         let heads = div()
@@ -1188,6 +1273,7 @@ impl Shell {
             .flex()
             .flex_col()
             .child(bar)
+            .child(self.tools(browser, list_width, colors, cx))
             .child(heads)
             .child(list)
             .into_any_element()
