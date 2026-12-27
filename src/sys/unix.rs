@@ -310,31 +310,74 @@ pub(crate) fn owner(meta: &Metadata) -> (u32, u32) {
     (meta.uid(), meta.gid())
 }
 
-/// The names of an account and a group. Not for use on several threads.
-pub(crate) fn owner_names((user, group): (u32, u32)) -> [Option<String>; 2] {
-    // SAFETY: the results are read before the next call, which may change them. The names in them
-    // end with NUL.
-    unsafe {
-        let text = |name: *const libc::c_char| {
-            let name = std::ffi::CStr::from_ptr(name);
-            name.to_str().ok().map(str::to_owned)
-        };
-        let user = libc::getpwuid(user).as_ref().and_then(|u| text(u.pw_name));
-        let group = libc::getgrgid(group).as_ref().and_then(|g| text(g.gr_name));
-        [user, group]
+/// Asks the system about an account or a group, and reads the answer with `get`. The simpler
+/// functions keep their answer in one place for the whole program, where two threads mix it up.
+fn look_up<T, R>(
+    find: impl Fn(*mut T, *mut libc::c_char, usize, *mut *mut T) -> libc::c_int,
+    get: impl Fn(&T) -> R,
+) -> Option<R> {
+    let mut texts: Vec<libc::c_char> = vec![0; 1 << 10];
+    loop {
+        let mut answer = MaybeUninit::uninit();
+        let mut found = std::ptr::null_mut();
+        let error = find(
+            answer.as_mut_ptr(),
+            texts.as_mut_ptr(),
+            texts.len(),
+            &mut found,
+        );
+        // A group can have many members.
+        if error == libc::ERANGE && texts.len() < 1 << 20 {
+            texts = vec![0; texts.len() * 4];
+            continue;
+        }
+        // SAFETY: if it isn't null, it points to `answer`, which is filled in then.
+        return unsafe { found.as_ref() }.filter(|_| error == 0).map(get);
     }
 }
 
-/// The numbers of an account and a group with these names here. As `owner_names`.
+/// The names of an account and a group.
+pub(crate) fn owner_names((user, group): (u32, u32)) -> [Option<String>; 2] {
+    // SAFETY: the names in an answer end with NUL.
+    let text = |name| {
+        unsafe { std::ffi::CStr::from_ptr(name) }
+            .to_str()
+            .ok()
+            .map(str::to_owned)
+    };
+    // SAFETY: `look_up` hands over places that are large enough, and their size.
+    let user = look_up(
+        |to, texts, size, found| unsafe { libc::getpwuid_r(user, to, texts, size, found) },
+        |user: &libc::passwd| text(user.pw_name),
+    );
+    // SAFETY: as above.
+    let group = look_up(
+        |to, texts, size, found| unsafe { libc::getgrgid_r(group, to, texts, size, found) },
+        |group: &libc::group| text(group.gr_name),
+    );
+    [user.flatten(), group.flatten()]
+}
+
+/// The numbers of an account and a group with these names here.
 pub(crate) fn owner_numbers(user: &str, group: &str) -> [Option<u32>; 2] {
     let c_text = |text: &str| CString::new(text).ok().filter(|t| !t.is_empty());
-    // SAFETY: the names end with NUL, and the results are read before the next call.
-    unsafe {
-        let user = c_text(user).and_then(|name| libc::getpwnam(name.as_ptr()).as_ref());
-        let user = user.map(|user| user.pw_uid);
-        let group = c_text(group).and_then(|name| libc::getgrnam(name.as_ptr()).as_ref());
-        [user, group.map(|group| group.gr_gid)]
-    }
+    let user = c_text(user).and_then(|name| {
+        let name = name.as_ptr();
+        // SAFETY: the name ends with NUL and outlives this. The rest is as in `owner_names`.
+        look_up(
+            |to, texts, size, found| unsafe { libc::getpwnam_r(name, to, texts, size, found) },
+            |user: &libc::passwd| user.pw_uid,
+        )
+    });
+    let group = c_text(group).and_then(|name| {
+        let name = name.as_ptr();
+        // SAFETY: as above.
+        look_up(
+            |to, texts, size, found| unsafe { libc::getgrnam_r(name, to, texts, size, found) },
+            |group: &libc::group| group.gr_gid,
+        )
+    });
+    [user, group]
 }
 
 /// Doesn't follow a link.
@@ -410,5 +453,31 @@ pub(crate) fn without_echo<T>(work: impl FnOnce() -> T) -> T {
             libc::tcsetattr(libc::STDIN_FILENO, libc::TCSAFLUSH, &raw const before);
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Several archives can be made and extracted at the same time.
+    #[test]
+    fn names_of_owners_dont_get_mixed_up() {
+        let names = [0, 1].map(|id| owner_names((id, id)));
+        assert!(names[0] != names[1] && names[0].iter().all(Option::is_some));
+        std::thread::scope(|scope| {
+            for id in [0, 1, 0, 1] {
+                let names = &names[id as usize];
+                scope.spawn(move || {
+                    let [user, group] = names.each_ref().map(|name| name.as_deref().unwrap());
+                    for _ in 0..2000 {
+                        assert_eq!(owner_names((id, id)), *names);
+                        assert_eq!(owner_numbers(user, group), [Some(id); 2]);
+                    }
+                });
+            }
+        });
+        assert_eq!(owner_names((u32::MAX - 5, u32::MAX - 5)), [None, None]);
+        assert_eq!(owner_numbers("nobody has this", ""), [None, None]);
     }
 }
