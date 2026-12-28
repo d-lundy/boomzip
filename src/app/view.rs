@@ -1045,6 +1045,8 @@ impl Shell {
             let colors = if is_on { on_fill } else { colors };
             // A tooltip that only repeats the words is of no use.
             let tip = (!has_words || !keys.is_empty()).then_some(keys);
+            // GPUI would show it above a question that the button has just asked.
+            let tip = tip.filter(|_| self.sheet.is_none());
             icon_button(name, picture, label, tip, colors)
                 .debug_selector(move || format!("tool-{name}"))
                 .when(name == "Preview", |tool| {
@@ -1656,6 +1658,7 @@ impl Shell {
         });
         let room = width / text::factor();
         let summary = words("summary", summary)
+            .debug_selector(|| "summary".into())
             .truncate()
             .font_weight(FontWeight::MEDIUM);
         let bar = div()
@@ -1665,10 +1668,32 @@ impl Shell {
             .gap(px(8.0))
             .px(px(16.0))
             .child(makeup);
-        // With very large text, what is selected goes above the buttons.
-        let is_narrow = room < 400.0;
+        // With large text, what is selected goes above the buttons, and has all the width.
+        let is_narrow = room < 500.0;
         let bar = match is_narrow {
-            true => bar.flex_col().pt(px(12.0)).pb(px(8.0)).child(summary),
+            true => bar.flex_col().pt(px(12.0)).pb(px(8.0)).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(16.0))
+                    .child(summary.min_w_0())
+                    .when(room >= 400.0, |line| {
+                        line.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(4.0))
+                                .text_size(text::sized(SMALL))
+                                .text_color(colors.quiet)
+                                .when(is_locked, |about| {
+                                    about.child(icon("lock", TINY_ICON, colors.quiet))
+                                })
+                                .child(words("about", about)),
+                        )
+                    }),
+            ),
             false => bar
                 .items_center()
                 .h(px(text::fit(60.0, LINE + SMALL_LINE)))

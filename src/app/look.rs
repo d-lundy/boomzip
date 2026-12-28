@@ -564,6 +564,7 @@ impl Render for Tip {
         // Below the pointer, not under it.
         div().pt(px(16.0)).child(
             div()
+                .debug_selector(|| "tip".into())
                 .flex()
                 .gap(px(8.0))
                 .px(px(8.0))

@@ -1084,6 +1084,19 @@ fn the_settings_window(cx: &mut TestAppContext) {
         "{now}"
     );
     assert!(!now.contains("Compress TAR with"));
+    // What changes a row goes below its label if larger text leaves too little room beside it.
+    let field = |cx: &mut VisualTestContext, percent| {
+        cx.update(|window, cx| {
+            settings::change(cx, |s| s.text = percent);
+            window.refresh();
+        });
+        cx.run_until_parked();
+        f32::from(cx.debug_bounds("leave-out").unwrap().size.width)
+    };
+    cx.simulate_resize(size(px(680.0), px(460.0)));
+    assert_eq!(field(cx, None), 220.0);
+    assert!(field(cx, Some(150)) > 340.0);
+    assert_eq!(field(cx, None), 220.0);
     cx.update(|_, cx| settings::change(cx, |s| s.format = MakeFormat::TarBz2));
     shown.update(cx, |_, cx| cx.notify());
     // Format, Compression and Compress TAR with.
@@ -1930,8 +1943,24 @@ fn the_tools_fit_what_is_selected(cx: &mut TestAppContext) {
     keys(cx, "escape");
     keys(cx, "cmd-a");
     assert_eq!(tools(cx), "Add Files… New Folder… Copy Delete…");
+    // Its tooltip shows after a moment, but not above the question.
+    let rest = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("tip").is_some()
+    };
+    let at = cx.debug_bounds("tool-Delete").unwrap().center();
+    cx.simulate_mouse_move(at, None, Default::default());
+    assert!(rest(cx));
+    cx.simulate_mouse_move(point(px(200.0), px(300.0)), None, Default::default());
+    assert!(!rest(cx));
+    cx.simulate_mouse_move(at, None, Default::default());
     press(cx, "tool-Delete");
     assert!(sheet_is_open(&shell, cx));
+    assert!(!rest(cx));
     keys(cx, "escape");
     press(cx, "tool-Add");
     assert!(cx.did_prompt_for_paths());
@@ -1997,6 +2026,12 @@ fn everything_fits_with_large_text(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     });
     assert_eq!(selected, [false, true, false]);
+
+    // With large text in a window of the usual size, what is selected has the whole width.
+    cx.simulate_resize(size(px(1000.0), px(600.0)));
+    cx.run_until_parked();
+    let top = |cx: &mut VisualTestContext, name| cx.debug_bounds(name).unwrap().top();
+    assert!(top(cx, "summary") + px(LINE * 2.0) < top(cx, "extract"));
 
     cx.simulate_resize(size(px(1300.0), px(800.0)));
     cx.run_until_parked();

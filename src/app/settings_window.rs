@@ -31,6 +31,18 @@ const PAGES: [(Page, &str, &str); 2] = [
     (Page::Compressing, "Compressing", "archive"),
 ];
 
+/// How wide the list of the pages is.
+fn side_width() -> f32 {
+    text::fit(188.0, 90.0)
+}
+
+/// Whether a label has too little room for a control beside it. Text can become larger while the
+/// window is open, and its smallest size stays what it was.
+fn is_tight(window: &Window) -> bool {
+    let row = f32::from(frame::inside(window).width) - side_width() - 2.0 * (24.0 + 16.0);
+    row / text::factor() < 360.0
+}
+
 /// A page has at most this many rows.
 const MOST_ROWS: usize = 7;
 
@@ -233,7 +245,7 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(text::fit(188.0, 90.0)))
+            .w(px(side_width()))
             .border_r_1()
             .border_color(colors.line)
             .child(frame::bar(
@@ -290,6 +302,10 @@ impl SettingsWindow {
         });
         let mut rows = vec![
             row("Open archives with boomzip", Some(note), colors)
+                .when(
+                    is_tight(window) && self.default_app == Some(State::No),
+                    below,
+                )
                 .children(default_app)
                 .into_any_element(),
             switch(
@@ -401,6 +417,7 @@ impl SettingsWindow {
         let settings = settings::get(cx);
         let about = about(settings.format).trim_end_matches('.');
         let is_tar = kind(settings.format) == MakeFormat::TarGz;
+        let is_tight = is_tight(window);
         let tars = is_tar.then(|| {
             div()
                 .flex()
@@ -444,8 +461,7 @@ impl SettingsWindow {
                 ))
                 .into_any_element(),
             row("Compression", None, colors)
-                // Below its label if the text is too large for both.
-                .flex_wrap()
+                .when(is_tight, below)
                 .child(
                     choices(
                         "Compression",
@@ -457,8 +473,7 @@ impl SettingsWindow {
                         cx,
                     )
                     .flex_none()
-                    .w(px(text::fit(220.0, 200.0)))
-                    .max_w_full(),
+                    .map(|control| wide(control, is_tight)),
                 )
                 .into_any_element(),
             switch(
@@ -472,12 +487,12 @@ impl SettingsWindow {
             }))
             .into_any_element(),
             row("Leave out by name", None, colors)
-                .flex_wrap()
+                .when(is_tight, below)
                 .child(
                     div()
+                        .debug_selector(|| "leave-out".into())
                         .flex_none()
-                        .w(px(text::fit(220.0, 200.0)))
-                        .max_w_full()
+                        .map(|control| wide(control, is_tight))
                         .child(self.leave_out.clone()),
                 )
                 .into_any_element(),
@@ -628,9 +643,21 @@ fn row(label: &'static str, note: Option<&'static str>, colors: Colors) -> Div {
         .flex()
         .items_center()
         .justify_between()
-        .gap_x(px(16.0))
-        .gap_y(px(8.0))
+        .gap(px(16.0))
         .child(labels(label, note, colors))
+}
+
+/// Puts what changes a row below its label.
+fn below(row: Div) -> Div {
+    row.flex_col().items_start().gap(px(8.0))
+}
+
+/// The width of what changes a row: all of it below the label, and less beside it.
+fn wide<T: Styled>(control: T, is_tight: bool) -> T {
+    match is_tight {
+        true => control.w_full(),
+        false => control.w(px(text::fit(220.0, 200.0))),
+    }
 }
 
 /// The whole row turns it on and off.
